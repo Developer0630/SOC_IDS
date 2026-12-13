@@ -85,6 +85,145 @@ class AuthenticationServiceTest {
     }
 
     @Test
+    void bootstrapIfAbsentIsIdempotentAndHashesPassword() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+
+        AuthenticatedUser first = service.bootstrapAdministratorIfAbsent(
+                "admin", "admin@example.com", VALID_PASSWORD).orElseThrow();
+        assertTrue(service.bootstrapAdministratorIfAbsent(
+                "another", "another@example.com", VALID_PASSWORD).isEmpty());
+        AccountCredential stored = repository.findCredential("admin").orElseThrow();
+        assertEquals(UserRole.ADMIN, first.role());
+        assertTrue(BCrypt.checkpw(new String(VALID_PASSWORD), stored.passwordHash()));
+        assertEquals(1, repository.accounts.size());
+    }
+
+    @Test
+    void adminCanCreateAccountsOfEveryRoleButAnalystAndViewerCannot() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthenticatedUser admin = service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD);
+        AuthSession adminSession = new AuthSession(admin);
+
+        for (UserRole role : UserRole.values()) {
+            AuthenticatedUser created = service.createAccount(
+                    adminSession, "account" + role.name().toLowerCase(Locale.ROOT),
+                    "account-" + role.name().toLowerCase(Locale.ROOT) + "@example.net",
+                    VALID_PASSWORD, VALID_PASSWORD.clone(), role);
+            assertEquals(role, created.role());
+        }
+
+        AuthenticatedUser analyst = repository.create("analyst", "analyst@example.com",
+                BCrypt.hashpw(new String(VALID_PASSWORD), BCrypt.gensalt(4)), UserRole.ANALYST);
+        AuthenticatedUser viewer = repository.create("viewer", "viewer@example.com",
+                BCrypt.hashpw(new String(VALID_PASSWORD), BCrypt.gensalt(4)), UserRole.VIEWER);
+        assertThrows(AuthorizationException.class, () -> service.createAccount(
+                new AuthSession(analyst), "blocked1", "blocked1@example.com",
+                VALID_PASSWORD, VALID_PASSWORD.clone(), UserRole.ADMIN));
+        assertThrows(AuthorizationException.class, () -> service.createAccount(
+                new AuthSession(viewer), "blocked2", "blocked2@example.com",
+                VALID_PASSWORD, VALID_PASSWORD.clone(), UserRole.ANALYST));
+    }
+
+    @Test
+    void adminAccountCreationValidatesConfirmationAndUniqueIdentity() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthSession admin = new AuthSession(service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD));
+
+        assertThrows(AuthenticationException.class, () -> service.createAccount(
+                admin, "newuser", "newuser@example.com", VALID_PASSWORD,
+                "different-password".toCharArray(), UserRole.VIEWER));
+        service.createAccount(admin, "newuser", "newuser@example.com",
+                VALID_PASSWORD, VALID_PASSWORD.clone(), UserRole.VIEWER);
+        assertThrows(AuthenticationException.class, () -> service.createAccount(
+                admin, "newuser", "another@example.com", VALID_PASSWORD,
+                VALID_PASSWORD.clone(), UserRole.VIEWER));
+        assertThrows(AuthenticationException.class, () -> service.createAccount(
+                admin, "otheruser", "newuser@example.com", VALID_PASSWORD,
+                VALID_PASSWORD.clone(), UserRole.VIEWER));
+        assertTrue(BCrypt.checkpw(new String(VALID_PASSWORD),
+                repository.findCredential("newuser").orElseThrow().passwordHash()));
+    }
+
+    @Test
+    void bootstrapSkipsWhenConfigurationIsMissing() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+
+        assertTrue(AdminBootstrap.bootstrap(Map.of(), service).isEmpty());
+        assertTrue(repository.accounts.isEmpty());
+    }
+
+    @Test
+    void bootstrapRejectsInvalidConfigurationUnlessAnAdministratorAlreadyExists() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        Map<String, String> invalid = Map.of(
+                "SENTINEL_ADMIN_USERNAME", "bad username",
+                "SENTINEL_ADMIN_EMAIL", "not-an-email",
+                "SENTINEL_ADMIN_PASSWORD", "short");
+
+        assertThrows(AuthenticationException.class, () -> AdminBootstrap.bootstrap(invalid, service));
+        service.bootstrapAdministrator("admin", "admin@example.com", VALID_PASSWORD);
+        assertTrue(AdminBootstrap.bootstrap(invalid, service).isEmpty());
+    }
+
+    @Test
+    void bootstrapSkipsEvenWhenTheExistingAdministratorIsDisabled() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthenticatedUser admin = service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD);
+        repository.setEnabled(admin.id(), false);
+
+        assertTrue(service.bootstrapAdministratorIfAbsent(
+                "replacement", "replacement@example.com", VALID_PASSWORD).isEmpty());
+        assertEquals(1, repository.accounts.size());
+    }
+
+    @Test
+    void adminAccountRosterContainsSummariesWithoutCredentialHashes() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthenticatedUser admin = service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD);
+        AuthenticatedUser created = service.createAccount(
+                new AuthSession(admin), "managed", "managed@example.com",
+                VALID_PASSWORD, VALID_PASSWORD.clone(), UserRole.VIEWER);
+
+        AccountSummary summary = service.listAccounts(new AuthSession(admin), "managed", 20)
+                .stream().filter(account -> account.id() == created.id()).findFirst().orElseThrow();
+        assertEquals("managed", summary.username());
+        assertFalse(summary.toString().contains(repository.findCredential("managed")
+                .orElseThrow().passwordHash()));
+    }
+
+    @Test
+    void adminCanCreateDisabledAccountThatCannotSignIn() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthSession admin = new AuthSession(service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD));
+
+        AuthenticatedUser disabled = service.createAccount(
+                admin,
+                "disabled",
+                "disabled@example.com",
+                VALID_PASSWORD,
+                VALID_PASSWORD.clone(),
+                UserRole.ANALYST,
+                false);
+
+        assertFalse(repository.findCredential("disabled").orElseThrow().enabled());
+        assertThrows(AuthenticationException.class, () -> service.login("disabled", VALID_PASSWORD));
+        assertEquals(UserRole.ANALYST, disabled.role());
+    }
+
+    @Test
     void roleChecksRejectViewerAndPreventSelfDemotionOrSelfDisable() {
         MemoryAccountRepository repository = new MemoryAccountRepository();
         AuthenticationService service = new AuthenticationService(repository);
@@ -110,6 +249,27 @@ class AuthenticationServiceTest {
         assertThrows(AuthorizationException.class, viewerSession::currentUser);
     }
 
+    @Test
+    void analystAndAdminCanLoadAssignableAccountsButViewerCannot() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        AuthenticatedUser analyst = repository.create(
+                "analyst", "analyst@example.com",
+                BCrypt.hashpw(new String(VALID_PASSWORD), BCrypt.gensalt(4)), UserRole.ANALYST);
+        AuthenticatedUser admin = service.bootstrapAdministrator(
+                "admin", "admin@example.com", VALID_PASSWORD);
+        AuthenticatedUser viewer = repository.create(
+                "viewer", "viewer@example.com",
+                BCrypt.hashpw(new String(VALID_PASSWORD), BCrypt.gensalt(4)), UserRole.VIEWER);
+
+        assertEquals(2,
+                service.findAssignableAnalysts(new AuthSession(analyst), 100).size());
+        assertEquals(2,
+                service.findAssignableAnalysts(new AuthSession(admin), 100).size());
+        assertThrows(AuthorizationException.class,
+                () -> service.findAssignableAnalysts(new AuthSession(viewer), 100));
+    }
+
     private static final class MemoryAccountRepository implements AccountRepository {
         private final Map<Long, AccountCredential> accounts = new HashMap<>();
         private long nextId = 1;
@@ -126,11 +286,17 @@ class AuthenticationServiceTest {
         @Override
         public AuthenticatedUser create(
                 String username, String email, String passwordHash, UserRole role) {
+            return create(username, email, passwordHash, role, true);
+        }
+
+        @Override
+        public AuthenticatedUser create(
+                String username, String email, String passwordHash, UserRole role, boolean enabled) {
             if (findCredential(username).isPresent() || findCredential(email).isPresent()) {
                 throw new AuthenticationException("Username or email is already registered.");
             }
             AuthenticatedUser user = new AuthenticatedUser(nextId++, username, email, role);
-            accounts.put(user.id(), new AccountCredential(user, passwordHash, true));
+            accounts.put(user.id(), new AccountCredential(user, passwordHash, enabled));
             return user;
         }
 
@@ -143,14 +309,56 @@ class AuthenticationServiceTest {
         }
 
         @Override
+        public Optional<AuthenticatedUser> createFirstAdministratorIfAbsent(
+                String username, String email, String passwordHash) {
+            if (accounts.values().stream().anyMatch(value -> value.user().role() == UserRole.ADMIN)) {
+                return Optional.empty();
+            }
+            return Optional.of(create(username, email, passwordHash, UserRole.ADMIN));
+        }
+
+        @Override
         public boolean hasAdministrator() {
             return accounts.values().stream()
                     .anyMatch(value -> value.user().role() == UserRole.ADMIN && value.enabled());
         }
 
         @Override
+        public boolean hasAnyAdministrator() {
+            return accounts.values().stream()
+                    .anyMatch(value -> value.user().role() == UserRole.ADMIN);
+        }
+
+        @Override
         public List<AccountSummary> findAccounts(String search, int limit) {
-            return List.of();
+            return accounts.values().stream()
+                    .filter(value -> value.user().username().contains(search)
+                            || value.user().email().contains(search))
+                    .limit(limit)
+                    .map(value -> new AccountSummary(
+                            value.user().id(),
+                            value.user().username(),
+                            value.user().email(),
+                            value.user().role(),
+                            value.enabled(),
+                            java.time.Instant.now()))
+                    .toList();
+        }
+
+        @Override
+        public List<AccountSummary> findAssignableAnalysts(int limit) {
+            return accounts.values().stream()
+                    .filter(value -> value.enabled()
+                            && (value.user().role() == UserRole.ANALYST || value.user().role() == UserRole.ADMIN))
+                    .limit(limit)
+                    .map(value -> new AccountSummary(
+                            value.user().id(),
+                            value.user().username(),
+                            value.user().email(),
+                            value.user().role(),
+                            value.enabled(),
+                            java.time.Instant.now()))
+                    .toList();
         }
 
         @Override

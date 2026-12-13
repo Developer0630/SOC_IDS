@@ -32,6 +32,62 @@ class IncidentServiceTest {
                 viewer, "Title", "Description", "PORT_SCAN", RiskLevel.HIGH, null, null, null));
         assertThrows(AuthorizationException.class, () -> service.changeStatus(
                 viewer, UUID.randomUUID(), IncidentStatus.INVESTIGATING));
+        assertThrows(AuthorizationException.class, () ->
+                service.assignAnalyst(viewer, UUID.randomUUID(), 2L));
+    }
+
+    @Test
+    void creatorIsAssignedByDefaultAndAdminCanChooseAnotherAnalyst() {
+        FakeIncidentRepository repository = new FakeIncidentRepository();
+        IncidentService service = new IncidentService(repository);
+
+        Incident analystIncident = service.createManual(
+                session(2, "analyst", UserRole.ANALYST),
+                "Analyst incident", "Description", "SYN_RATE",
+                RiskLevel.HIGH, null, null, null);
+        assertEquals(2L, analystIncident.assignedAnalystId().orElseThrow());
+
+        Incident adminIncident = service.createManual(
+                session(10, "admin", UserRole.ADMIN),
+                "Admin incident", "Description", "PORT_SCAN",
+                RiskLevel.CRITICAL, null, null, null);
+        assertEquals(10L, adminIncident.assignedAnalystId().orElseThrow());
+
+        Incident chosenIncident = service.createManual(
+                session(10, "admin", UserRole.ADMIN),
+                "Chosen incident", "Description", "PORT_SCAN",
+                RiskLevel.MEDIUM, null, null, 3L);
+        assertEquals(3L, chosenIncident.assignedAnalystId().orElseThrow());
+    }
+
+    @Test
+    void alertConversionAssignsTheCreatorAndPreservesAssignmentOnDetailsUpdate() {
+        FakeIncidentRepository repository = new FakeIncidentRepository();
+        IncidentService service = new IncidentService(repository);
+        AuthSession analyst = session(2, "analyst", UserRole.ANALYST);
+        UUID alertId = UUID.randomUUID();
+
+        Incident incident = service.createFromAlert(analyst, alertId);
+        assertEquals(2L, incident.assignedAnalystId().orElseThrow());
+
+        service.updateDetails(analyst, incident.id(),
+                "Updated title", "Updated description", RiskLevel.CRITICAL);
+        assertEquals(2L, repository.findById(incident.id()).orElseThrow().assignedAnalystId().orElseThrow());
+    }
+
+    @Test
+    void assigningTheCurrentAnalystDoesNotAddHistory() {
+        FakeIncidentRepository repository = new FakeIncidentRepository();
+        IncidentService service = new IncidentService(repository);
+        AuthSession analyst = session(2, "analyst", UserRole.ANALYST);
+        Incident incident = service.createManual(
+                analyst, "Incident", "Description", "ICMP_RATE",
+                RiskLevel.LOW, null, null, null);
+        int historyBefore = repository.historyCount;
+
+        service.assignAnalyst(analyst, incident.id(), 2L);
+
+        assertEquals(historyBefore, repository.historyCount);
     }
 
     @Test
@@ -103,7 +159,7 @@ class IncidentServiceTest {
             UUID id = UUID.randomUUID();
             Incident incident = incident(id, "INC-" + id.toString().substring(0, 8),
                     "Alert incident", "Alert description", "PORT_SCAN",
-                    RiskLevel.HIGH, IncidentStatus.NEW, null, null, alertId, null);
+                    RiskLevel.HIGH, IncidentStatus.NEW, null, null, alertId, createdBy);
             incidents.put(id, incident);
             historyCount++;
             return incident;
@@ -145,6 +201,11 @@ class IncidentServiceTest {
 
         @Override
         public void assignAnalyst(UUID incidentId, Long analystId, long userId) {
+            Incident existing = incidents.get(incidentId);
+            if (existing != null && java.util.Objects.equals(
+                    existing.assignedAnalystId().orElse(null), analystId)) {
+                return;
+            }
             assignedAnalystId = analystId;
             Incident old = incidents.get(incidentId);
             incidents.put(incidentId, incident(old.id(), old.incidentCode(), old.title(), old.description(),

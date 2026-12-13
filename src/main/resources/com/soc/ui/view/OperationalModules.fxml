@@ -115,7 +115,7 @@
                             <DatePicker fx:id="incidentToDate" promptText="To"/>
                             <Button text="Refresh" onAction="#handleRefreshIncidents"
                                     styleClass="secondary-button"/>
-                            <Button text="Create Incident" onAction="#handleCreateIncident"
+                            <Button fx:id="createIncidentButton" text="Create Incident" onAction="#handleCreateIncident"
                                     styleClass="primary-button"/>
                         </HBox>
                         <HBox spacing="8" alignment="CENTER_LEFT">
@@ -180,6 +180,10 @@
                             <TextField fx:id="accountSearchField" promptText="Search username or email"
                                        HBox.hgrow="ALWAYS"/>
                             <Button text="Refresh" onAction="#handleRefreshAccounts" styleClass="secondary-button"/>
+                            <Button text="Create account" onAction="#handleCreateAccount"
+                                    styleClass="primary-button"/>
+                        </HBox>
+                        <HBox spacing="8" alignment="CENTER_LEFT">
                             <ComboBox fx:id="accountRoleCombo" promptText="Assign role" prefWidth="150"/>
                             <Button text="Apply role" onAction="#handleChangeAccountRole"
                                     styleClass="secondary-button"/>

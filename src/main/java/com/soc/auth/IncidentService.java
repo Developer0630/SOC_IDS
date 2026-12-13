@@ -35,6 +35,8 @@ public final class IncidentService {
         validateText(description, "Incident description", 6000);
         validateText(incidentType, "Incident type", 64);
         Objects.requireNonNull(severity, "severity");
+        AuthenticatedUser creator = session.currentUser();
+        Long effectiveAssignee = assignedAnalystId == null ? creator.id() : assignedAnalystId;
         String code = "INC-" + Instant.now().toEpochMilli() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         return repository.createManual(
                 code,
@@ -44,8 +46,8 @@ public final class IncidentService {
                 severity,
                 normalizeOptional(sourceIp),
                 normalizeOptional(destinationIp),
-                assignedAnalystId,
-                session.currentUser().id());
+                effectiveAssignee,
+                creator.id());
     }
 
     public Incident createFromAlert(AuthSession session, UUID alertId) {

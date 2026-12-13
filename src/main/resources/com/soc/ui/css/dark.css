@@ -192,3 +192,58 @@
     -fx-border-width: 1 0 0 0;
     -fx-font-size: 11px;
 }
+
+.login-scroll {
+    -fx-background-color: #111827;
+    -fx-background: #111827;
+    -fx-padding: 24;
+}
+
+.login-scroll > .viewport {
+    -fx-background-color: #111827;
+}
+
+.login-card {
+    -fx-background-color: #1F2937;
+    -fx-border-color: #334155;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+}
+
+.login-card .text-field,
+.login-card .password-field {
+    -fx-background-color: #111827;
+    -fx-text-fill: #F8FAFC;
+    -fx-border-color: #475569;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+    -fx-padding: 9 10;
+}
+
+.login-card .text-field:focused,
+.login-card .password-field:focused {
+    -fx-border-color: #2563EB;
+    -fx-border-width: 2;
+}
+
+.role-badge {
+    -fx-padding: 5 9;
+    -fx-background-radius: 4;
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+}
+
+.role-viewer {
+    -fx-background-color: #334155;
+    -fx-text-fill: #CBD5E1;
+}
+
+.role-analyst {
+    -fx-background-color: #1E3A8A;
+    -fx-text-fill: #DBEAFE;
+}
+
+.role-admin {
+    -fx-background-color: #7F1D1D;
+    -fx-text-fill: #FEE2E2;
+}

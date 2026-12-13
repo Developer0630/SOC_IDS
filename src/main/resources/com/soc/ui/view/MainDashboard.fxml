@@ -30,29 +30,29 @@
             <Label text="SENTINEL NOC" styleClass="brand-title"/>
             <Label text="NETWORK SECURITY" styleClass="brand-subtitle"/>
             <VBox spacing="4" styleClass="navigation">
-                <Button text="Dashboard" onAction="#handleNavigation"
+                <Button fx:id="dashboardNavButton" text="Dashboard" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Network Monitoring" onAction="#handleNavigation"
+                <Button fx:id="networkNavButton" text="Network Monitoring" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Live Traffic" onAction="#handleNavigation"
+                <Button fx:id="trafficNavButton" text="Live Traffic" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Intrusion Alerts" onAction="#handleNavigation"
+                <Button fx:id="alertsNavButton" text="Intrusion Alerts" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Detection Rules" onAction="#handleNavigation"
+                <Button fx:id="rulesNavButton" text="Detection Rules" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Packet Analysis" onAction="#handleNavigation"
+                <Button fx:id="packetNavButton" text="Packet Analysis" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="IP Watchlist" onAction="#handleNavigation"
+                <Button fx:id="watchlistNavButton" text="IP Watchlist" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Incident Management" onAction="#handleNavigation"
+                <Button fx:id="incidentNavButton" text="Incident Management" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Reports &amp; Analytics" onAction="#handleNavigation"
+                <Button fx:id="reportsNavButton" text="Reports &amp; Analytics" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="System Logs" onAction="#handleNavigation"
+                <Button fx:id="logsNavButton" text="System Logs" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Account Management" onAction="#handleNavigation"
+                <Button fx:id="accountsNavButton" text="Account Management" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
-                <Button text="Settings" onAction="#handleNavigation"
+                <Button fx:id="settingsNavButton" text="Settings" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
             </VBox>
             <Region VBox.vgrow="ALWAYS"/>
@@ -75,7 +75,7 @@
             <Label fx:id="engineStatusLabel" text="ENGINE  IDLE" styleClass="status-badge status-neutral"/>
             <CheckBox fx:id="darkThemeToggle" text="Dark theme" onAction="#handleThemeChanged"
                       styleClass="theme-toggle"/>
-            <Label fx:id="currentUserLabel" text="User" styleClass="status-badge status-neutral"/>
+            <Label fx:id="currentUserLabel" text="User" styleClass="role-badge status-neutral"/>
             <Button fx:id="logoutButton" text="Log out" onAction="#handleLogout"
                     styleClass="secondary-button"/>
         </HBox>

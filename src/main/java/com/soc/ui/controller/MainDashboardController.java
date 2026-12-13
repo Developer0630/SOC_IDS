@@ -90,6 +90,7 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
@@ -213,6 +214,18 @@ public class MainDashboardController {
     private Label interfaceHelpLabel;
     @FXML
     private Label currentUserLabel;
+    @FXML private Button dashboardNavButton;
+    @FXML private Button networkNavButton;
+    @FXML private Button trafficNavButton;
+    @FXML private Button alertsNavButton;
+    @FXML private Button rulesNavButton;
+    @FXML private Button packetNavButton;
+    @FXML private Button watchlistNavButton;
+    @FXML private Button incidentNavButton;
+    @FXML private Button reportsNavButton;
+    @FXML private Button logsNavButton;
+    @FXML private Button accountsNavButton;
+    @FXML private Button settingsNavButton;
     @FXML
     private Label databaseStatusLabel;
     @FXML
@@ -445,6 +458,9 @@ public class MainDashboardController {
         importProgressBar.setProgress(0);
         applyRuleSettings(initialRuleSettings);
         currentUserLabel.setText(session.currentUser().username() + " · " + session.currentUser().role());
+        currentUserLabel.getStyleClass().removeAll("role-viewer", "role-analyst", "role-admin");
+        currentUserLabel.getStyleClass().add("role-" + session.currentUser().role().name().toLowerCase());
+        configureNavigationForRole();
         boolean canMonitor = session.currentUser().role() != UserRole.VIEWER;
         chooseFileButton.setDisable(!canMonitor);
         startImportButton.setDisable(!canMonitor);
@@ -893,9 +909,35 @@ public class MainDashboardController {
         session.logout();
     }
 
+    private void configureNavigationForRole() {
+        UserRole role = session.currentUser().role();
+        rulesNavButton.setDisable(role != UserRole.ADMIN);
+        logsNavButton.setDisable(role != UserRole.ADMIN);
+        accountsNavButton.setDisable(role != UserRole.ADMIN);
+        if (role == UserRole.VIEWER) {
+            watchlistNavButton.setDisable(false);
+            incidentNavButton.setDisable(false);
+            reportsNavButton.setDisable(false);
+        }
+    }
+
+    static boolean isNavigationAllowed(String module, UserRole role) {
+        Objects.requireNonNull(role, "role");
+        return switch (module) {
+            case "Account Management", "System Logs", "Detection Rules" -> role == UserRole.ADMIN;
+            default -> true;
+        };
+    }
+
     @FXML
     private void handleNavigation(ActionEvent event) {
         String module = ((Button) event.getSource()).getText();
+        UserRole role = session.currentUser().role();
+        if (!isNavigationAllowed(module, role)) {
+            showAccessDenied(new AuthorizationException(
+                    "This module requires the ADMIN role."));
+            return;
+        }
         switch (module) {
             case "Dashboard" -> showDashboardPage("Dashboard", "Security monitoring overview", -1);
             case "Network Monitoring" ->

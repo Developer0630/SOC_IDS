@@ -109,12 +109,13 @@ public final class MySqlIncidentRepository implements IncidentRepository {
                 UUID incidentId = UUID.randomUUID();
                 String code = "INC-" + System.currentTimeMillis() + "-" + incidentId.toString().substring(0, 8).toUpperCase();
                 long now = System.currentTimeMillis();
+                validateAssignee(connection, createdBy);
                 try (PreparedStatement statement = connection.prepareStatement("""
                         INSERT INTO incidents (
                             id, incident_code, title, description, incident_type, severity, status,
                             source_ip, destination_ip, related_alert_id, assigned_analyst_id,
                             created_by, created_at_epoch_ms, updated_at_epoch_ms, resolved_at_epoch_ms
-                        ) VALUES (?, ?, ?, ?, ?, ?, 'NEW', ?, ?, ?, NULL, ?, ?, ?, NULL)
+                        ) VALUES (?, ?, ?, ?, ?, ?, 'NEW', ?, ?, ?, ?, ?, ?, ?, NULL)
                         """)) {
                     statement.setString(1, incidentId.toString());
                     statement.setString(2, code);
@@ -126,8 +127,9 @@ public final class MySqlIncidentRepository implements IncidentRepository {
                     setNullable(statement, 8, alert.destinationIp());
                     statement.setString(9, alertId.toString());
                     statement.setLong(10, createdBy);
-                    statement.setLong(11, now);
+                    statement.setLong(11, createdBy);
                     statement.setLong(12, now);
+                    statement.setLong(13, now);
                     statement.executeUpdate();
                 }
                 addHistory(connection, incidentId, createdBy, "CREATED_FROM_ALERT",
@@ -263,6 +265,11 @@ public final class MySqlIncidentRepository implements IncidentRepository {
                 validateAssignee(connection, analystId);
                 Optional<Incident> incident = findById(connection, incidentId);
                 if (incident.isEmpty()) throw new IllegalArgumentException("Incident does not exist.");
+                Long oldAssigneeId = incident.get().assignedAnalystId().orElse(null);
+                if (java.util.Objects.equals(oldAssigneeId, analystId)) {
+                    connection.commit();
+                    return;
+                }
                 String oldName = incident.get().assignedAnalystName();
                 try (PreparedStatement statement = connection.prepareStatement(
                         "UPDATE incidents SET assigned_analyst_id = ?, updated_at_epoch_ms = ? WHERE id = ?")) {

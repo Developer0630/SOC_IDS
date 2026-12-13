@@ -23,14 +23,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mindrot.jbcrypt.BCrypt;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,10 +53,12 @@ class MySqlAccountOperationsTest {
     private final String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
     private final String analystUsername = "analyst_" + suffix;
     private final String adminUsername = "admin_" + suffix;
+    private final String managedUsername = "managed_" + suffix;
     private UUID importId;
     private UUID alertId;
     private UUID incidentId;
     private String watchlistNetwork;
+    private String bootstrapUsername;
 
     @BeforeAll
     static void initializeDedicatedTestDatabase() {
@@ -85,8 +94,10 @@ class MySqlAccountOperationsTest {
                 RiskLevel.HIGH,
                 "198.51.100.99",
                 "203.0.113.99",
-                analyst.id());
+                null);
         incidentId = incident.id();
+        assertEquals(analyst.id(),
+                incident.assignedAnalystId().orElseThrow());
 
         incidents.updateDetails(
                 analystSession, incidentId,
@@ -127,6 +138,17 @@ class MySqlAccountOperationsTest {
                 "ExampleStrongPassword1".toCharArray(), "ExampleStrongPassword1".toCharArray()));
         List<AccountSummary> roster = authentication.listAccounts(adminSession, suffix, 20);
         assertTrue(roster.stream().anyMatch(account -> account.username().equals(analystUsername)));
+        assertEquals(UserRole.VIEWER, authentication.createAccount(
+                adminSession,
+                managedUsername,
+                managedUsername + "@example.test",
+                "ExampleStrongPassword1".toCharArray(),
+                "ExampleStrongPassword1".toCharArray(),
+                UserRole.VIEWER).role());
+        assertTrue(BCrypt.checkpw("ExampleStrongPassword1",
+                accountRepository.findCredential(managedUsername).orElseThrow().passwordHash()));
+        assertTrue(authentication.listAccounts(adminSession, managedUsername, 20).stream()
+                .anyMatch(account -> account.username().equals(managedUsername)));
 
         IpWatchlistService watchlist = new IpWatchlistService(new MySqlWatchlistRepository(database));
         watchlistNetwork = "2001:db8:" + suffix.substring(0, 4) + ":"
@@ -172,6 +194,40 @@ class MySqlAccountOperationsTest {
         assertTrue(report.totalAlerts() >= 1);
     }
 
+    @Test
+    void concurrentBootstrapAttemptsCreateAtMostOneInitialAdministrator() throws Exception {
+        AuthenticationService authentication = new AuthenticationService(accountRepository);
+        bootstrapUsername = "bootstrap_" + suffix;
+        String bootstrapEmail = bootstrapUsername + "@example.test";
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Optional<AuthenticatedUser>>> attempts = new ArrayList<>();
+            for (int index = 0; index < 2; index++) {
+                attempts.add(executor.submit(() -> {
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Concurrent bootstrap test did not start.");
+                    }
+                    return authentication.bootstrapAdministratorIfAbsent(
+                            bootstrapUsername,
+                            bootstrapEmail,
+                            "ExampleStrongPassword1".toCharArray());
+                }));
+            }
+            start.countDown();
+            long created = 0;
+            for (Future<Optional<AuthenticatedUser>> attempt : attempts) {
+                if (attempt.get(45, TimeUnit.SECONDS).isPresent()) {
+                    created++;
+                }
+            }
+            assertTrue(created <= 1, "The MySQL bootstrap lock must prevent duplicate initial admins.");
+            assertEquals(created == 1, accountRepository.findCredential(bootstrapUsername).isPresent());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     @AfterEach
     void removeOnlyRowsCreatedByThisTest() throws SQLException {
         if (database == null) {
@@ -212,10 +268,18 @@ class MySqlAccountOperationsTest {
                 statement.executeUpdate();
             }
             try (PreparedStatement statement = connection.prepareStatement(
-                    "DELETE FROM accounts WHERE username IN (?, ?)")) {
+                    "DELETE FROM accounts WHERE username IN (?, ?, ?)")) {
                 statement.setString(1, analystUsername);
                 statement.setString(2, adminUsername);
+                statement.setString(3, managedUsername);
                 statement.executeUpdate();
+            }
+            if (bootstrapUsername != null) {
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "DELETE FROM accounts WHERE username = ?")) {
+                    statement.setString(1, bootstrapUsername);
+                    statement.executeUpdate();
+                }
             }
         }
     }

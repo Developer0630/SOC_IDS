@@ -45,6 +45,10 @@ public final class LoginController {
     @FXML
     private PasswordField loginPasswordField;
     @FXML
+    private TextField loginPasswordVisibleField;
+    @FXML
+    private Button loginPasswordToggle;
+    @FXML
     private TextField registerUsernameField;
     @FXML
     private TextField registerEmailField;
@@ -52,6 +56,14 @@ public final class LoginController {
     private PasswordField registerPasswordField;
     @FXML
     private PasswordField registerConfirmField;
+    @FXML
+    private TextField registerPasswordVisibleField;
+    @FXML
+    private TextField registerConfirmVisibleField;
+    @FXML
+    private Button registerPasswordToggle;
+    @FXML
+    private Button registerConfirmToggle;
     @FXML
     private Button loginButton;
     @FXML
@@ -72,6 +84,9 @@ public final class LoginController {
 
     @FXML
     private void initialize() {
+        loginPasswordVisibleField.textProperty().bindBidirectional(loginPasswordField.textProperty());
+        registerPasswordVisibleField.textProperty().bindBidirectional(registerPasswordField.textProperty());
+        registerConfirmVisibleField.textProperty().bindBidirectional(registerConfirmField.textProperty());
         if (authenticationService == null) {
             statusLabel.setText("MySQL is unavailable: "
                     + Objects.requireNonNullElse(databaseFailure, "database was not initialized"));
@@ -104,8 +119,19 @@ public final class LoginController {
         if (authenticationService == null) {
             return;
         }
-        String identity = loginIdentityField.getText();
+        String identity = loginIdentityField.getText() == null ? "" : loginIdentityField.getText().trim();
+        if (identity.isEmpty()) {
+            statusLabel.setText("Enter your username or email.");
+            loginIdentityField.requestFocus();
+            return;
+        }
         char[] password = loginPasswordField.getText().toCharArray();
+        if (password.length == 0) {
+            Arrays.fill(password, '\0');
+            statusLabel.setText("Enter your password.");
+            loginPasswordField.requestFocus();
+            return;
+        }
         Task<AuthSession> task = new Task<>() {
             @Override
             protected AuthSession call() {
@@ -143,10 +169,34 @@ public final class LoginController {
         if (authenticationService == null) {
             return;
         }
-        String username = registerUsernameField.getText();
-        String email = registerEmailField.getText();
+        String username = registerUsernameField.getText() == null ? "" : registerUsernameField.getText().trim();
+        String email = registerEmailField.getText() == null ? "" : registerEmailField.getText().trim();
         char[] password = registerPasswordField.getText().toCharArray();
         char[] confirmation = registerConfirmField.getText().toCharArray();
+        if (!username.matches("[A-Za-z0-9._-]{3,32}")) {
+            statusLabel.setText("Username must be 3–32 characters using letters, numbers, dot, underscore, or hyphen.");
+            registerUsernameField.requestFocus();
+            return;
+        }
+        if (!email.matches("^[^\\s@]{1,64}@[^\\s@.]+(?:\\.[^\\s@.]+)+$")) {
+            statusLabel.setText("Enter a valid email address.");
+            registerEmailField.requestFocus();
+            return;
+        }
+        if (password.length < 12) {
+            statusLabel.setText("Password must contain at least 12 characters.");
+            registerPasswordField.requestFocus();
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirmation, '\0');
+            return;
+        }
+        if (!java.util.Arrays.equals(password, confirmation)) {
+            statusLabel.setText("Password and confirmation do not match.");
+            registerConfirmField.requestFocus();
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirmation, '\0');
+            return;
+        }
         Task<AuthenticatedUser> task = new Task<>() {
             @Override
             protected AuthenticatedUser call() {
@@ -198,6 +248,34 @@ public final class LoginController {
         registerForm.setManaged(false);
     }
 
+    @FXML
+    private void toggleLoginPassword() {
+        setPasswordVisible(loginPasswordField, loginPasswordVisibleField, loginPasswordToggle);
+    }
+
+    @FXML
+    private void toggleRegisterPassword() {
+        setPasswordVisible(registerPasswordField, registerPasswordVisibleField, registerPasswordToggle);
+    }
+
+    @FXML
+    private void toggleRegisterConfirm() {
+        setPasswordVisible(registerConfirmField, registerConfirmVisibleField, registerConfirmToggle);
+    }
+
+    private static void setPasswordVisible(
+            PasswordField passwordField,
+            TextField visibleField,
+            Button toggleButton) {
+        boolean currentlyHidden = !visibleField.isVisible();
+        visibleField.setVisible(currentlyHidden);
+        visibleField.setManaged(currentlyHidden);
+        passwordField.setVisible(!currentlyHidden);
+        passwordField.setManaged(!currentlyHidden);
+        toggleButton.setText(currentlyHidden ? "Hide" : "Show");
+        (currentlyHidden ? visibleField : passwordField).requestFocus();
+    }
+
     public void shutdown() {
         authenticationExecutor.shutdownNow();
     }
@@ -222,6 +300,8 @@ public final class LoginController {
     }
 
     private void clearRegistrationFields() {
+        registerUsernameField.clear();
+        registerEmailField.clear();
         registerPasswordField.clear();
         registerConfirmField.clear();
     }

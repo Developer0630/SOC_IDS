@@ -12,6 +12,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -59,23 +60,44 @@ public final class MySqlAccountRepository implements AccountRepository {
             String email,
             String passwordHash,
             UserRole role) {
-        return insertAccount(username, email, passwordHash, role);
+        return create(username, email, passwordHash, role, true);
+    }
+
+    @Override
+    public AuthenticatedUser create(
+            String username,
+            String email,
+            String passwordHash,
+            UserRole role,
+            boolean enabled) {
+        return insertAccount(username, email, passwordHash, role, enabled);
     }
 
     @Override
     public AuthenticatedUser createFirstAdministrator(String username, String email, String passwordHash) {
+        return createFirstAdministratorIfAbsent(username, email, passwordHash)
+                .orElseThrow(() -> new AuthenticationException(
+                        "An administrator already exists; bootstrap cannot replace administrator accounts."));
+    }
+
+    @Override
+    public Optional<AuthenticatedUser> createFirstAdministratorIfAbsent(
+            String username,
+            String email,
+            String passwordHash) {
         try (Connection connection = database.openConnection()) {
             acquireBootstrapLock(connection);
             try {
                 connection.setAutoCommit(false);
                 try {
                     if (hasAdministrator(connection)) {
-                        throw new AuthenticationException(
-                                "An administrator already exists; bootstrap cannot replace administrator accounts.");
+                        connection.commit();
+                        return Optional.empty();
                     }
-                    AuthenticatedUser user = insertAccount(connection, username, email, passwordHash, UserRole.ADMIN);
+                    AuthenticatedUser user = insertAccount(
+                            connection, username, email, passwordHash, UserRole.ADMIN, true);
                     connection.commit();
-                    return user;
+                    return Optional.of(user);
                 } catch (SQLException | RuntimeException exception) {
                     rollback(connection, exception);
                     throw exception;
@@ -93,6 +115,18 @@ public final class MySqlAccountRepository implements AccountRepository {
         try (Connection connection = database.openConnection();
              PreparedStatement statement = connection.prepareStatement(
                      "SELECT 1 FROM accounts WHERE role = 'ADMIN' AND enabled = 1 LIMIT 1");
+             ResultSet result = statement.executeQuery()) {
+            return result.next();
+        } catch (SQLException exception) {
+            throw new PersistenceException("Unable to check administrator configuration", exception);
+        }
+    }
+
+    @Override
+    public boolean hasAnyAdministrator() {
+        try (Connection connection = database.openConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT 1 FROM accounts WHERE role = 'ADMIN' LIMIT 1");
              ResultSet result = statement.executeQuery()) {
             return result.next();
         } catch (SQLException exception) {
@@ -133,6 +167,38 @@ public final class MySqlAccountRepository implements AccountRepository {
             }
         } catch (SQLException exception) {
             throw new PersistenceException("Unable to query accounts", exception);
+        }
+    }
+
+    @Override
+    public List<AccountSummary> findAssignableAnalysts(int limit) {
+        if (limit < 1 || limit > 500) {
+            throw new IllegalArgumentException("Assignee query limit must be between 1 and 500.");
+        }
+        try (Connection connection = database.openConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT id, username, email, role, enabled, created_at_epoch_ms
+                     FROM accounts
+                     WHERE enabled = 1 AND role IN ('ANALYST', 'ADMIN')
+                     ORDER BY username
+                     LIMIT ?
+                     """)) {
+            statement.setInt(1, limit);
+            try (ResultSet result = statement.executeQuery()) {
+                List<AccountSummary> accounts = new ArrayList<>();
+                while (result.next()) {
+                    accounts.add(new AccountSummary(
+                            result.getLong("id"),
+                            result.getString("username"),
+                            result.getString("email"),
+                            UserRole.valueOf(result.getString("role")),
+                            true,
+                            Instant.ofEpochMilli(result.getLong("created_at_epoch_ms"))));
+                }
+                return List.copyOf(accounts);
+            }
+        } catch (SQLException exception) {
+            throw new PersistenceException("Unable to query assignable analysts", exception);
         }
     }
 
@@ -199,11 +265,13 @@ public final class MySqlAccountRepository implements AccountRepository {
             String username,
             String email,
             String passwordHash,
-            UserRole role) {
+            UserRole role,
+            boolean enabled) {
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                AuthenticatedUser account = insertAccount(connection, username, email, passwordHash, role);
+                AuthenticatedUser account = insertAccount(
+                        connection, username, email, passwordHash, role, enabled);
                 connection.commit();
                 return account;
             } catch (SQLException | RuntimeException exception) {
@@ -226,16 +294,18 @@ public final class MySqlAccountRepository implements AccountRepository {
             String username,
             String email,
             String passwordHash,
-            UserRole role) throws SQLException {
+            UserRole role,
+            boolean enabled) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO accounts (username, email, password_hash, role, enabled, created_at_epoch_ms)
-                VALUES (?, ?, ?, ?, 1, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """, Statement.RETURN_GENERATED_KEYS)) {
             statement.setString(1, username);
             statement.setString(2, email);
             statement.setString(3, passwordHash);
             statement.setString(4, role.name());
-            statement.setLong(5, System.currentTimeMillis());
+            statement.setInt(5, enabled ? 1 : 0);
+            statement.setLong(6, System.currentTimeMillis());
             if (statement.executeUpdate() != 1) {
                 throw new SQLException("Account insert did not create one row.");
             }

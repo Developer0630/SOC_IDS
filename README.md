@@ -147,11 +147,15 @@ administrator once by setting `SENTINEL_ADMIN_USERNAME`, `SENTINEL_ADMIN_EMAIL`,
 mvn "-Dexec.mainClass=com.soc.auth.AdminBootstrap" exec:java
 ```
 
-The bootstrap command refuses to replace an existing enabled administrator. Remove the bootstrap environment
-variables after use. Passwords are BCrypt-hashed; account management, investigation, watchlist, analytics, and
+The bootstrap command skips creation if any ADMIN account already exists, and uses a MySQL named lock to prevent
+concurrent first-admin creation. Remove the bootstrap environment variables after use. Passwords are BCrypt-hashed;
+account management, investigation, watchlist, analytics, and
 system-log queries are role-checked in the service layer. Sidebar reports use persisted parsed-packet totals and
 alerts, keeping live sessions separate from offline imports. Protocol distribution is not reported because
 packet-level metadata is not retained in MySQL.
+
+An authenticated ADMIN can provision ADMIN, ANALYST, and VIEWER accounts from Account Management. Public
+registration remains ANALYST-only; account rosters expose account details but never password hashes.
 
 Import parsing and detection still run in the background. Successful session and alert writes commit together;
 failed or cancelled imports retain their terminal history status without partial alerts.

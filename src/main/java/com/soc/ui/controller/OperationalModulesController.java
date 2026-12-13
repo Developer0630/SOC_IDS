@@ -28,18 +28,22 @@ import javafx.scene.chart.BarChart;
 import javafx.scene.chart.PieChart;
 import javafx.scene.chart.XYChart;
 import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextArea;
+import javafx.scene.layout.GridPane;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import org.slf4j.Logger;
@@ -52,6 +56,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -141,6 +146,7 @@ public final class OperationalModulesController {
     @FXML private DatePicker incidentToDate;
     @FXML private Label incidentStatsLabel;
     @FXML private Label incidentPageLabel;
+    @FXML private javafx.scene.control.Button createIncidentButton;
     @FXML private TableView<Incident> incidentsTable;
     @FXML private TableColumn<Incident, String> incidentCodeColumn;
     @FXML private TableColumn<Incident, String> incidentTitleColumn;
@@ -242,6 +248,8 @@ public final class OperationalModulesController {
         incidentsTable.setItems(incidents);
         incidentStatusFilter.setItems(FXCollections.observableArrayList(IncidentStatus.values()));
         incidentSeverityFilter.setItems(FXCollections.observableArrayList(RiskLevel.values()));
+        createIncidentButton.setDisable(
+                incidentService == null || session.currentUser().role() == UserRole.VIEWER);
 
         boolean canModify = session.currentUser().role() != UserRole.VIEWER;
         watchlistNetworkField.setDisable(!canModify || watchlistService == null);
@@ -431,7 +439,9 @@ public final class OperationalModulesController {
                         incidentService.findHistory(session, selected.id()),
                         authenticationService == null
                                 ? List.of()
-                                : authenticationService.listAccounts(session, "", 500));
+                                : session.currentUser().role() == UserRole.VIEWER
+                                        ? List.of()
+                                        : authenticationService.findAssignableAnalysts(session, 500));
             }
         };
         task.setOnSucceeded(event -> showIncidentDetailsDialog(task.getValue()));
@@ -663,6 +673,71 @@ public final class OperationalModulesController {
                     accounts.setAll(results);
                     setStatus(results.size() + " account records loaded.");
                 }, "Unable to load account roster");
+    }
+
+    @FXML
+    private void handleCreateAccount() {
+        if (authenticationService == null) {
+            showFailure("Account management unavailable: MySQL authentication is not configured.");
+            return;
+        }
+
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Create account");
+        dialog.setHeaderText("Create an account with administrative privileges");
+        if (accountsTable.getScene() != null) {
+            dialog.initOwner(accountsTable.getScene().getWindow());
+        }
+
+        TextField usernameField = new TextField();
+        TextField emailField = new TextField();
+        PasswordField passwordField = new PasswordField();
+        PasswordField confirmationField = new PasswordField();
+        ComboBox<UserRole> roleField = new ComboBox<>(FXCollections.observableArrayList(UserRole.values()));
+        roleField.setValue(UserRole.ANALYST);
+        CheckBox enabledField = new CheckBox("Enabled");
+        enabledField.setSelected(true);
+        passwordField.setPromptText("At least 12 characters");
+
+        GridPane form = new GridPane();
+        form.setHgap(10);
+        form.setVgap(10);
+        form.addRow(0, new Label("Username"), usernameField);
+        form.addRow(1, new Label("Email"), emailField);
+        form.addRow(2, new Label("Password"), passwordField);
+        form.addRow(3, new Label("Confirm password"), confirmationField);
+        form.addRow(4, new Label("Role"), roleField);
+        form.addRow(5, new Label("Status"), enabledField);
+        dialog.getDialogPane().setContent(form);
+
+        ButtonType createType = new ButtonType("Create account", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(createType, ButtonType.CANCEL);
+        Optional<ButtonType> result = dialog.showAndWait();
+        if (result.isEmpty() || result.orElseThrow() != createType) {
+            return;
+        }
+
+        String username = usernameField.getText();
+        String email = emailField.getText();
+        char[] password = passwordField.getText().toCharArray();
+        char[] confirmation = confirmationField.getText().toCharArray();
+        UserRole role = roleField.getValue();
+        boolean enabled = enabledField.isSelected();
+        passwordField.clear();
+        confirmationField.clear();
+        execute("Creating account...", () -> {
+            try {
+                return authenticationService.createAccount(
+                        session, username, email, password, confirmation, role, enabled);
+            } finally {
+                Arrays.fill(password, '\0');
+                Arrays.fill(confirmation, '\0');
+            }
+        }, created -> {
+            recordSystemEvent("ACCOUNT_CREATED", "An account was created by an administrator");
+            setStatus("Account '" + created.username() + "' created with role " + created.role() + ".");
+            handleRefreshAccounts();
+        }, "Unable to create account");
     }
 
     @FXML

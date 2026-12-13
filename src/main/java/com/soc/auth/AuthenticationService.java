@@ -69,12 +69,67 @@ public final class AuthenticationService {
         return repository.createFirstAdministrator(validUsername, validEmail, hash);
     }
 
+    public Optional<AuthenticatedUser> bootstrapAdministratorIfAbsent(
+            String username,
+            String email,
+            char[] password) {
+        if (repository.hasAnyAdministrator()) {
+            return Optional.empty();
+        }
+        String validUsername = validateUsername(username);
+        String validEmail = validateEmail(email);
+        validatePasswordBytes(password, true);
+        String hash = BCrypt.hashpw(new String(password), BCrypt.gensalt(BCRYPT_WORK_FACTOR));
+        return repository.createFirstAdministratorIfAbsent(validUsername, validEmail, hash);
+    }
+
+    public AuthenticatedUser createAccount(
+            AuthSession session,
+            String username,
+            String email,
+            char[] password,
+            char[] confirmation,
+            UserRole role) {
+        return createAccount(session, username, email, password, confirmation, role, true);
+    }
+
+    public AuthenticatedUser createAccount(
+            AuthSession session,
+            String username,
+            String email,
+            char[] password,
+            char[] confirmation,
+            UserRole role,
+            boolean enabled) {
+        Objects.requireNonNull(session, "session").requireRole(UserRole.ADMIN);
+        String validUsername = validateUsername(username);
+        String validEmail = validateEmail(email);
+        validatePasswordBytes(password, true);
+        if (!java.util.Arrays.equals(password, confirmation)) {
+            throw new AuthenticationException("Password and confirmation do not match.");
+        }
+        if (role == null) {
+            throw new AuthenticationException("A role must be selected for the new account.");
+        }
+        UserRole requestedRole = role;
+        String hash = BCrypt.hashpw(new String(password), BCrypt.gensalt(BCRYPT_WORK_FACTOR));
+        return repository.create(validUsername, validEmail, hash, requestedRole, enabled);
+    }
+
     public List<AccountSummary> listAccounts(AuthSession session, String search, int limit) {
         Objects.requireNonNull(session, "session").requireRole(UserRole.ADMIN);
         if (limit < 1 || limit > 500) {
             throw new IllegalArgumentException("Account query limit must be between 1 and 500.");
         }
         return repository.findAccounts(Objects.requireNonNullElse(search, "").trim(), limit);
+    }
+
+    public List<AccountSummary> findAssignableAnalysts(AuthSession session, int limit) {
+        Objects.requireNonNull(session, "session").requireRole(UserRole.ADMIN, UserRole.ANALYST);
+        if (limit < 1 || limit > 500) {
+            throw new IllegalArgumentException("Assignee query limit must be between 1 and 500.");
+        }
+        return repository.findAssignableAnalysts(limit);
     }
 
     public void changeRole(AuthSession session, long accountId, UserRole role) {

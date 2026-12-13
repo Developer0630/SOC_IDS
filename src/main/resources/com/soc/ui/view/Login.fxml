@@ -3,15 +3,20 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.PasswordField?>
+<?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
 
 <BorderPane styleClass="app-root login-root" xmlns="http://javafx.com/javafx/21"
             xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.soc.ui.controller.LoginController">
     <center>
-        <VBox alignment="CENTER" spacing="14" maxWidth="430" styleClass="login-card">
+        <ScrollPane fitToWidth="true" fitToHeight="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
+                    styleClass="login-scroll">
+        <VBox alignment="CENTER" spacing="14" maxWidth="430" minWidth="430" styleClass="login-card">
             <padding>
                 <Insets top="32" right="36" bottom="32" left="36"/>
             </padding>
@@ -20,8 +25,16 @@
             <VBox fx:id="loginForm" spacing="10" maxWidth="Infinity">
                 <Label text="Sign in" styleClass="section-title"/>
                 <TextField fx:id="loginIdentityField" promptText="Username or email"/>
-                <PasswordField fx:id="loginPasswordField" promptText="Password"
-                               onAction="#handleLogin"/>
+                <HBox spacing="8" alignment="CENTER">
+                    <StackPane HBox.hgrow="ALWAYS">
+                        <PasswordField fx:id="loginPasswordField" promptText="Password"
+                                       onAction="#handleLogin" maxWidth="Infinity"/>
+                        <TextField fx:id="loginPasswordVisibleField" promptText="Password"
+                                   onAction="#handleLogin" maxWidth="Infinity" visible="false" managed="false"/>
+                    </StackPane>
+                    <Button fx:id="loginPasswordToggle" text="Show" onAction="#toggleLoginPassword"
+                            styleClass="secondary-button"/>
+                </HBox>
                 <Button fx:id="loginButton" text="Login" onAction="#handleLogin"
                         styleClass="primary-button" maxWidth="Infinity"/>
                 <Button text="Create analyst account" onAction="#showRegister"
@@ -32,9 +45,26 @@
                 <Label text="Register analyst account" styleClass="section-title"/>
                 <TextField fx:id="registerUsernameField" promptText="Username (3–32 characters)"/>
                 <TextField fx:id="registerEmailField" promptText="Email"/>
-                <PasswordField fx:id="registerPasswordField" promptText="Password (at least 12 characters)"/>
-                <PasswordField fx:id="registerConfirmField" promptText="Confirm password"
-                               onAction="#handleRegister"/>
+                <HBox spacing="8" alignment="CENTER">
+                    <StackPane HBox.hgrow="ALWAYS">
+                        <PasswordField fx:id="registerPasswordField" promptText="Password (at least 12 characters)"
+                                       maxWidth="Infinity"/>
+                        <TextField fx:id="registerPasswordVisibleField" promptText="Password (at least 12 characters)"
+                                   maxWidth="Infinity" visible="false" managed="false"/>
+                    </StackPane>
+                    <Button fx:id="registerPasswordToggle" text="Show" onAction="#toggleRegisterPassword"
+                            styleClass="secondary-button"/>
+                </HBox>
+                <HBox spacing="8" alignment="CENTER">
+                    <StackPane HBox.hgrow="ALWAYS">
+                        <PasswordField fx:id="registerConfirmField" promptText="Confirm password"
+                                       onAction="#handleRegister" maxWidth="Infinity"/>
+                        <TextField fx:id="registerConfirmVisibleField" promptText="Confirm password"
+                                   onAction="#handleRegister" maxWidth="Infinity" visible="false" managed="false"/>
+                    </StackPane>
+                    <Button fx:id="registerConfirmToggle" text="Show" onAction="#toggleRegisterConfirm"
+                            styleClass="secondary-button"/>
+                </HBox>
                 <Button fx:id="registerButton" text="Register" onAction="#handleRegister"
                         styleClass="primary-button" maxWidth="Infinity"/>
                 <Button text="Back to Login" onAction="#showLogin"
@@ -43,5 +73,6 @@
             <Label fx:id="statusLabel" text="Connecting to database..." wrapText="true"
                    styleClass="section-description"/>
         </VBox>
+        </ScrollPane>
     </center>
 </BorderPane>
