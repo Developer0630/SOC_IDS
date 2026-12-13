@@ -1,5 +1,7 @@
 package com.soc.network.capture;
 
+import com.soc.auth.AuthSession;
+import com.soc.auth.UserRole;
 import com.soc.detection.DetectionEngine;
 import com.soc.detection.DetectionRuleSettings;
 import com.soc.model.IntrusionAlert;
@@ -42,6 +44,7 @@ public final class LiveCaptureService implements AutoCloseable {
 
     private final ImportPersistence persistence;
     private final LivePacketSource packetSource;
+    private final AuthSession session;
     private final LiveCaptureListener listener;
     private final ExecutorService captureExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sentinel-live-capture");
@@ -82,22 +85,26 @@ public final class LiveCaptureService implements AutoCloseable {
 
     public LiveCaptureService(
             ImportPersistence persistence,
+            AuthSession session,
             LiveCaptureListener listener) {
-        this(persistence, new Pcap4jLivePacketSource(), listener);
+        this(persistence, new Pcap4jLivePacketSource(), session, listener);
     }
 
     public LiveCaptureService(
             ImportPersistence persistence,
             LivePacketSource packetSource,
+            AuthSession session,
             LiveCaptureListener listener) {
         this.persistence = Objects.requireNonNull(persistence, "persistence");
         this.packetSource = Objects.requireNonNull(packetSource, "packetSource");
+        this.session = Objects.requireNonNull(session, "session");
         this.listener = Objects.requireNonNull(listener, "listener");
         snapshotExecutor.scheduleAtFixedRate(
                 this::publishSnapshotSafely, 0, 1, TimeUnit.SECONDS);
     }
 
     public List<LiveCaptureInterface> listInterfaces() throws IOException {
+        session.currentUser();
         return packetSource.listInterfaces();
     }
 
@@ -107,6 +114,7 @@ public final class LiveCaptureService implements AutoCloseable {
     }
 
     public boolean start(String selectedInterface, DetectionRuleSettings ruleSettings) {
+        session.requireRole(UserRole.ADMIN, UserRole.ANALYST);
         Objects.requireNonNull(ruleSettings, "ruleSettings");
         if (selectedInterface == null || selectedInterface.isBlank()) {
             throw new IllegalArgumentException("Select a network interface before starting capture");
@@ -130,6 +138,11 @@ public final class LiveCaptureService implements AutoCloseable {
     }
 
     public void stop() {
+        session.requireRole(UserRole.ADMIN, UserRole.ANALYST);
+        stopInternal();
+    }
+
+    private void stopInternal() {
         LiveCaptureHandle handleToStop;
         synchronized (this) {
             if (!isActive(state)) {
@@ -445,7 +458,7 @@ public final class LiveCaptureService implements AutoCloseable {
             }
             closed = true;
         }
-        stop();
+        stopInternal();
         snapshotExecutor.shutdownNow();
         captureExecutor.shutdown();
     }

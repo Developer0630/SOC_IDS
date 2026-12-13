@@ -25,4 +25,14 @@ public final class MySqlImportPersistence extends JdbcImportPersistence {
     protected String ruleUpsertSql() {
         return RULE_UPSERT_SQL;
     }
+
+    @Override
+    protected String alertStatusExpression() {
+        return "COALESCE(i.status, a.status)";
+    }
+
+    @Override
+    protected String alertInvestigationJoin() {
+        return "LEFT JOIN alert_investigations i ON i.alert_id = a.id";
+    }
 }

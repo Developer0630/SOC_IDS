@@ -78,7 +78,8 @@ unverified. If an interface disappears or capture permissions are insufficient, 
 
 Live monitoring reuses the configured port-scan, bare-SYN-rate, and ICMP-rate heuristics and their event-time
 suppression behavior. It does not infer failed connections, identify users, run a device baseline, or confirm an
-incident. The existing alert model has no confidence field or investigation workflow; alerts remain `NEW`.
+incident. Alerts have no confidence field; authenticated analysts/admins can record an investigation status and
+note, which is workflow tracking and not independent confirmation of malicious activity.
 Generated live alerts are held in memory and committed with the session when capture stops, with the existing
 2,000-alert per-session persistence cap. A process crash before stopping leaves the session interrupted and loses
 its not-yet-committed live alerts.
@@ -124,6 +125,33 @@ mvn "-Dexec.mainClass=com.soc.persistence.SqliteToMySqlMigration" `
 The migration opens SQLite read-only, preserves session/alert IDs, evidence, event timestamps, statuses, and rule
 settings, checks source/target row counts, and records completion in MySQL to make repeat runs safe. See
 [PHASE_6_MYSQL_MIGRATION.md](PHASE_6_MYSQL_MIGRATION.md) for backup, migration, and recovery procedures.
+
+Schema version 2 adds MySQL-backed accounts, IP watchlist entries, alert investigation state, and system logs.
+The application applies the versioned schema automatically at startup. For a fresh database, the ordered SQL
+migrations are available under [database/mysql/migrations](database/mysql/migrations): apply V1, V2, then V3 using
+the configured non-root application account. V2 and V3 must not be applied before V1.
+Schema version 3 adds the source-IP index used by reporting queries; startup checks existing indexes before creating
+it, so this migration preserves existing alert rows. The
+[V3 migration SQL](database/mysql/migrations/V3__alert_source_ip_index.sql) is for a database that has successfully
+applied versions 1 and 2.
+Schema version 4 adds incident management tables for incidents, investigation notes, and incident history.
+The startup migration creates these tables only if absent and preserves existing IDS and account data. For a fresh
+database, apply V1 through V4 in order; [V4 migration SQL](database/mysql/migrations/V4__incident_management.sql)
+adds the incident foreign keys and indexes after the core alert and account tables exist.
+
+New users register with the `ANALYST` role; registrations cannot grant administrator access. Bootstrap the initial
+administrator once by setting `SENTINEL_ADMIN_USERNAME`, `SENTINEL_ADMIN_EMAIL`, and
+`SENTINEL_ADMIN_PASSWORD` in a private local environment, then run:
+
+```powershell
+mvn "-Dexec.mainClass=com.soc.auth.AdminBootstrap" exec:java
+```
+
+The bootstrap command refuses to replace an existing enabled administrator. Remove the bootstrap environment
+variables after use. Passwords are BCrypt-hashed; account management, investigation, watchlist, analytics, and
+system-log queries are role-checked in the service layer. Sidebar reports use persisted parsed-packet totals and
+alerts, keeping live sessions separate from offline imports. Protocol distribution is not reported because
+packet-level metadata is not retained in MySQL.
 
 Import parsing and detection still run in the background. Successful session and alert writes commit together;
 failed or cancelled imports retain their terminal history status without partial alerts.

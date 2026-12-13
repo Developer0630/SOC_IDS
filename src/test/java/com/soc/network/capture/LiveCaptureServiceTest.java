@@ -1,5 +1,8 @@
 package com.soc.network.capture;
 
+import com.soc.auth.AuthSession;
+import com.soc.auth.AuthenticatedUser;
+import com.soc.auth.UserRole;
 import com.soc.detection.DetectionRuleSettings;
 import com.soc.detection.InMemoryAlertRepository;
 import com.soc.model.NetworkPacket;
@@ -37,6 +40,7 @@ class LiveCaptureServiceTest {
         try (LiveCaptureService service = new LiveCaptureService(
                 persistence,
                 source,
+                analystSession(),
                 snapshot -> {
                     latest.set(snapshot);
                     if (snapshot.state() == LiveCaptureState.STOPPED) {
@@ -101,6 +105,7 @@ class LiveCaptureServiceTest {
         try (LiveCaptureService service = new LiveCaptureService(
                 persistence,
                 source,
+                analystSession(),
                 snapshot -> {
                     latest.set(snapshot);
                     if (snapshot.state() == LiveCaptureState.FAILED) {
@@ -131,6 +136,11 @@ class LiveCaptureServiceTest {
                 Optional.of("00:11:22:33:44:55"),
                 Optional.of("00:11:22:33:44:66"));
         return new LiveCapturedPacket(PacketParseResult.parsed(packet), length);
+    }
+
+    private static AuthSession analystSession() {
+        return new AuthSession(new AuthenticatedUser(
+                1, "analyst", "analyst@example.com", UserRole.ANALYST));
     }
 
     private static class FakePacketSource implements LivePacketSource {

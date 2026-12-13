@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.chart.BarChart?>
+<?import javafx.scene.chart.CategoryAxis?>
+<?import javafx.scene.chart.NumberAxis?>
+<?import javafx.scene.chart.PieChart?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.DatePicker?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.Tab?>
+<?import javafx.scene.control.TabPane?>
+<?import javafx.scene.control.TableColumn?>
+<?import javafx.scene.control.TableView?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Priority?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox spacing="12" styleClass="content" xmlns="http://javafx.com/javafx/21"
+      xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="com.soc.ui.controller.OperationalModulesController">
+    <padding>
+        <Insets top="20" right="24" bottom="20" left="24"/>
+    </padding>
+    <VBox spacing="4">
+        <Label text="Operational modules" styleClass="page-title"/>
+        <Label fx:id="moduleStatusLabel" text="Select a module to load current database records."
+               styleClass="page-subtitle"/>
+    </VBox>
+    <TabPane fx:id="moduleTabs" VBox.vgrow="ALWAYS" styleClass="data-tabs">
+        <tabs>
+            <Tab fx:id="watchlistTab" text="IP Watchlist" closable="false">
+                <content>
+                    <VBox spacing="10" styleClass="section-panel">
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <TextField fx:id="watchlistSearchField" promptText="Search address or note"
+                                       HBox.hgrow="ALWAYS"/>
+                            <Button text="Refresh" onAction="#handleRefreshWatchlist" styleClass="secondary-button"/>
+                            <Region HBox.hgrow="ALWAYS"/>
+                            <TextField fx:id="watchlistNetworkField" promptText="IP or CIDR" prefWidth="190"/>
+                            <TextField fx:id="watchlistNoteField" promptText="Analyst note (optional)"
+                                       prefWidth="230"/>
+                            <Button text="Add to watchlist" onAction="#handleAddWatchlist"
+                                    styleClass="primary-button"/>
+                            <Button text="Remove selected" onAction="#handleRemoveWatchlist"
+                                    styleClass="secondary-button"/>
+                        </HBox>
+                        <Label text="Watchlist entries are investigation markers only; they do not block traffic."
+                               styleClass="section-description"/>
+                        <TableView fx:id="watchlistTable" VBox.vgrow="ALWAYS" styleClass="data-table">
+                            <placeholder><Label text="No IP addresses or networks are on the watchlist."/></placeholder>
+                            <columns>
+                                <TableColumn fx:id="watchlistNetworkColumn" text="IP / Network" prefWidth="220"/>
+                                <TableColumn fx:id="watchlistNoteColumn" text="Analyst note" prefWidth="420"/>
+                                <TableColumn fx:id="watchlistCreatorColumn" text="Added by" prefWidth="150"/>
+                                <TableColumn fx:id="watchlistCreatedColumn" text="Created" prefWidth="210"/>
+                            </columns>
+                        </TableView>
+                    </VBox>
+                </content>
+            </Tab>
+            <Tab fx:id="reportsTab" text="Reports &amp; Analytics" closable="false">
+                <content>
+                    <VBox spacing="10" styleClass="section-panel">
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <Label text="From"/>
+                            <DatePicker fx:id="reportFromDate"/>
+                            <Label text="To"/>
+                            <DatePicker fx:id="reportToDate"/>
+                            <Button text="Run report" onAction="#handleRunReport" styleClass="primary-button"/>
+                            <Button text="Export CSV" onAction="#handleExportReport" styleClass="secondary-button"/>
+                            <Region HBox.hgrow="ALWAYS"/>
+                            <Label fx:id="reportTotalsLabel" text="No report loaded" styleClass="section-description"/>
+                        </HBox>
+                        <Label text="Counts use persisted parsed-packet and alert records; live and offline sessions remain separate. Protocol distribution is unavailable because packet metadata is not retained in MySQL."
+                               wrapText="true" styleClass="section-description"/>
+                        <HBox spacing="10" prefHeight="230">
+                            <VBox spacing="4" HBox.hgrow="ALWAYS">
+                                <Label text="Alerts by severity" styleClass="section-title"/>
+                                <PieChart fx:id="severityChart" animated="false" legendVisible="true"
+                                          labelsVisible="true" prefHeight="205"/>
+                            </VBox>
+                            <VBox spacing="4" HBox.hgrow="ALWAYS">
+                                <Label text="Daily alert trend" styleClass="section-title"/>
+                                <BarChart fx:id="alertTrendChart" animated="false" legendVisible="false"
+                                          prefHeight="205">
+                                    <xAxis><CategoryAxis label="Day"/></xAxis>
+                                    <yAxis><NumberAxis label="Alerts"/></yAxis>
+                                </BarChart>
+                            </VBox>
+                        </HBox>
+                        <TableView fx:id="reportTable" VBox.vgrow="ALWAYS" styleClass="data-table">
+                            <placeholder><Label text="Run a report to query stored MySQL records."/></placeholder>
+                            <columns>
+                                <TableColumn fx:id="reportCategoryColumn" text="Metric" prefWidth="240"/>
+                                <TableColumn fx:id="reportKeyColumn" text="Category / value" prefWidth="420"/>
+                                <TableColumn fx:id="reportCountColumn" text="Count" prefWidth="150"/>
+                            </columns>
+                        </TableView>
+                    </VBox>
+                </content>
+            </Tab>
+            <Tab fx:id="incidentsTab" text="Incident Management" closable="false">
+                <content>
+                    <VBox spacing="10" styleClass="section-panel">
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <TextField fx:id="incidentSearchField"
+                                       promptText="Search incident code, title, IP or description"
+                                       HBox.hgrow="ALWAYS"/>
+                            <ComboBox fx:id="incidentStatusFilter" promptText="All statuses" prefWidth="150"/>
+                            <ComboBox fx:id="incidentSeverityFilter" promptText="All severities" prefWidth="150"/>
+                            <DatePicker fx:id="incidentFromDate" promptText="From"/>
+                            <DatePicker fx:id="incidentToDate" promptText="To"/>
+                            <Button text="Refresh" onAction="#handleRefreshIncidents"
+                                    styleClass="secondary-button"/>
+                            <Button text="Create Incident" onAction="#handleCreateIncident"
+                                    styleClass="primary-button"/>
+                        </HBox>
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <Label fx:id="incidentStatsLabel" text="Incident statistics unavailable"
+                                   styleClass="section-description"/>
+                            <Region HBox.hgrow="ALWAYS"/>
+                            <Button text="Details" onAction="#handleViewIncidentDetails"
+                                    styleClass="secondary-button"/>
+                            <Button text="Previous" onAction="#handleIncidentPreviousPage"
+                                    styleClass="secondary-button"/>
+                            <Button text="Next" onAction="#handleIncidentNextPage"
+                                    styleClass="secondary-button"/>
+                            <Label fx:id="incidentPageLabel" text="0 incidents"
+                                   styleClass="section-description"/>
+                        </HBox>
+                        <TableView fx:id="incidentsTable" VBox.vgrow="ALWAYS" styleClass="data-table">
+                            <placeholder><Label text="No incidents match the selected filters."/></placeholder>
+                            <columns>
+                                <TableColumn fx:id="incidentCodeColumn" text="Incident code" prefWidth="170"/>
+                                <TableColumn fx:id="incidentTitleColumn" text="Title" prefWidth="280"/>
+                                <TableColumn fx:id="incidentSeverityColumn" text="Severity" prefWidth="120"/>
+                                <TableColumn fx:id="incidentStatusColumn" text="Status" prefWidth="150"/>
+                                <TableColumn fx:id="incidentAnalystColumn" text="Assigned analyst" prefWidth="170"/>
+                                <TableColumn fx:id="incidentUpdatedColumn" text="Updated" prefWidth="190"/>
+                            </columns>
+                        </TableView>
+                    </VBox>
+                </content>
+            </Tab>
+            <Tab fx:id="logsTab" text="System Logs" closable="false">
+                <content>
+                    <VBox spacing="10" styleClass="section-panel">
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <TextField fx:id="logSearchField" promptText="Search user, event or description"
+                                       HBox.hgrow="ALWAYS"/>
+                            <TextField fx:id="logTypeField" promptText="Event type (optional)" prefWidth="190"/>
+                            <ComboBox fx:id="logSeverityCombo" promptText="All severities" prefWidth="150"/>
+                            <DatePicker fx:id="logFromDate" promptText="From"/>
+                            <DatePicker fx:id="logToDate" promptText="To"/>
+                            <Button text="Refresh" onAction="#handleRefreshLogs" styleClass="secondary-button"/>
+                        </HBox>
+                        <Label text="System events are distinct from intrusion alerts. Access requires ADMIN role."
+                               styleClass="section-description"/>
+                        <TableView fx:id="logsTable" VBox.vgrow="ALWAYS" styleClass="data-table">
+                            <placeholder><Label text="No system log events match these filters."/></placeholder>
+                            <columns>
+                                <TableColumn fx:id="logTimeColumn" text="Timestamp" prefWidth="190"/>
+                                <TableColumn fx:id="logUserColumn" text="Username" prefWidth="130"/>
+                                <TableColumn fx:id="logTypeColumn" text="Event" prefWidth="180"/>
+                                <TableColumn fx:id="logSeverityColumn" text="Severity" prefWidth="110"/>
+                                <TableColumn fx:id="logDescriptionColumn" text="Description" prefWidth="350"/>
+                                <TableColumn fx:id="logResultColumn" text="Result" prefWidth="90"/>
+                            </columns>
+                        </TableView>
+                    </VBox>
+                </content>
+            </Tab>
+            <Tab fx:id="accountsTab" text="Account Management" closable="false">
+                <content>
+                    <VBox spacing="10" styleClass="section-panel">
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <TextField fx:id="accountSearchField" promptText="Search username or email"
+                                       HBox.hgrow="ALWAYS"/>
+                            <Button text="Refresh" onAction="#handleRefreshAccounts" styleClass="secondary-button"/>
+                            <ComboBox fx:id="accountRoleCombo" promptText="Assign role" prefWidth="150"/>
+                            <Button text="Apply role" onAction="#handleChangeAccountRole"
+                                    styleClass="secondary-button"/>
+                            <Button fx:id="toggleAccountButton" text="Enable / disable"
+                                    onAction="#handleToggleAccount" styleClass="secondary-button"/>
+                        </HBox>
+                        <Label text="ADMIN only. Passwords and password hashes are never shown; role changes preserve at least one enabled administrator."
+                               wrapText="true" styleClass="section-description"/>
+                        <TableView fx:id="accountsTable" VBox.vgrow="ALWAYS" styleClass="data-table">
+                            <placeholder><Label text="No accounts match the search."/></placeholder>
+                            <columns>
+                                <TableColumn fx:id="accountUsernameColumn" text="Username" prefWidth="170"/>
+                                <TableColumn fx:id="accountEmailColumn" text="Email" prefWidth="270"/>
+                                <TableColumn fx:id="accountRoleColumn" text="Role" prefWidth="120"/>
+                                <TableColumn fx:id="accountEnabledColumn" text="Enabled" prefWidth="100"/>
+                                <TableColumn fx:id="accountCreatedColumn" text="Created" prefWidth="200"/>
+                            </columns>
+                        </TableView>
+                    </VBox>
+                </content>
+            </Tab>
+            <Tab fx:id="settingsTab" text="Settings" closable="false">
+                <content>
+                    <VBox spacing="12" styleClass="section-panel">
+                        <Label text="Application settings" styleClass="section-title"/>
+                        <Label fx:id="settingsDatabaseLabel" text="Database connection status is unavailable."
+                               wrapText="true"/>
+                        <Label text="Theme can be changed using the header switch. Database credentials are read from environment variables and are never displayed here."
+                               wrapText="true" styleClass="section-description"/>
+                        <Label text="Capture uses the selected interface and the current detection-rule settings. Packet payloads are not retained."
+                               wrapText="true" styleClass="section-description"/>
+                        <Label text="History retention and account security policy are managed outside this settings page; no unsupported options are exposed."
+                               wrapText="true" styleClass="section-description"/>
+                        <Region VBox.vgrow="ALWAYS"/>
+                        <Label text="Sentinel NOC · Java 17 · JavaFX 21" styleClass="section-description"/>
+                    </VBox>
+                </content>
+            </Tab>
+        </tabs>
+    </TabPane>
+</VBox>

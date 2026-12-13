@@ -1,5 +1,9 @@
 package com.soc.model;
 
 public enum AlertStatus {
-    NEW
+    NEW,
+    INVESTIGATING,
+    BENIGN,
+    FALSE_POSITIVE,
+    CONFIRMED_INCIDENT
 }

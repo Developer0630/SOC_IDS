@@ -49,6 +49,14 @@ abstract class JdbcImportPersistence implements ImportPersistence {
 
     protected abstract String ruleUpsertSql();
 
+    protected String alertStatusExpression() {
+        return "a.status";
+    }
+
+    protected String alertInvestigationJoin() {
+        return "";
+    }
+
     @Override
     public void startImport(ImportSession session) {
         Objects.requireNonNull(session, "session");
@@ -185,27 +193,18 @@ abstract class JdbcImportPersistence implements ImportPersistence {
     @Override
     public List<IntrusionAlert> findRecent(int limit) {
         validateLimit(limit);
-        return queryAlerts("""
-                SELECT id, import_session_id, timestamp_seconds, timestamp_nanos, source_ip,
-                       destination_ip, rule_id, rule_name, severity, description, evidence, status
-                FROM intrusion_alerts
-                ORDER BY timestamp_seconds DESC, timestamp_nanos DESC, id DESC
-                LIMIT ?
-                """, statement -> statement.setInt(1, limit));
+        return queryAlerts(alertSelectSql(
+                "", "ORDER BY a.timestamp_seconds DESC, a.timestamp_nanos DESC, a.id DESC"),
+                statement -> statement.setInt(1, limit));
     }
 
     @Override
     public List<IntrusionAlert> findByImport(UUID importId, int limit) {
         Objects.requireNonNull(importId, "importId");
         validateLimit(limit);
-        return queryAlerts("""
-                SELECT id, import_session_id, timestamp_seconds, timestamp_nanos, source_ip,
-                       destination_ip, rule_id, rule_name, severity, description, evidence, status
-                FROM intrusion_alerts
-                WHERE import_session_id = ?
-                ORDER BY timestamp_seconds DESC, timestamp_nanos DESC, id DESC
-                LIMIT ?
-                """, statement -> {
+        return queryAlerts(alertSelectSql(
+                "WHERE a.import_session_id = ?",
+                "ORDER BY a.timestamp_seconds DESC, a.timestamp_nanos DESC, a.id DESC"), statement -> {
             statement.setString(1, importId.toString());
             statement.setInt(2, limit);
         });
@@ -287,6 +286,19 @@ abstract class JdbcImportPersistence implements ImportPersistence {
             }
             return List.copyOf(alerts);
         });
+    }
+
+    private String alertSelectSql(String where, String orderBy) {
+        return """
+                SELECT a.id, a.import_session_id, a.timestamp_seconds, a.timestamp_nanos, a.source_ip,
+                       a.destination_ip, a.rule_id, a.rule_name, a.severity, a.description, a.evidence,
+                       %s AS status
+                FROM intrusion_alerts a
+                %s
+                %s
+                %s
+                LIMIT ?
+                """.formatted(alertStatusExpression(), alertInvestigationJoin(), where, orderBy);
     }
 
     private long count(String sql) {

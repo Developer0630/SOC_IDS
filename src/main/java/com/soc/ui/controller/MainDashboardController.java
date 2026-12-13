@@ -1,12 +1,26 @@
 package com.soc.ui.controller;
 
+import com.soc.auth.AuthSession;
+import com.soc.auth.AnalyticsService;
+import com.soc.auth.AlertInvestigationService;
+import com.soc.auth.AuthenticationService;
+import com.soc.auth.AuthorizationException;
+import com.soc.auth.DetectionRuleService;
+import com.soc.auth.MonitoringAccessService;
+import com.soc.auth.IpWatchlistService;
+import com.soc.auth.IncidentService;
+import com.soc.auth.SystemLogService;
+import com.soc.auth.UserRole;
 import com.soc.detection.DetectionRuleSettings;
 import com.soc.model.AlertStatus;
 import com.soc.model.IntrusionAlert;
 import com.soc.model.NetworkPacket;
 import com.soc.model.ObservedEndpoint;
+import com.soc.model.Protocol;
 import com.soc.model.RiskLevel;
+import com.soc.model.SystemLogSeverity;
 import com.soc.network.capture.ImportSummary;
+import com.soc.network.capture.AuthorizedPcapImportService;
 import com.soc.network.capture.LiveCaptureInterface;
 import com.soc.network.capture.LiveCaptureService;
 import com.soc.network.capture.LiveCaptureSnapshot;
@@ -18,25 +32,45 @@ import com.soc.network.capture.PcapImportService;
 import com.soc.network.capture.PcapReadConfig;
 import com.soc.persistence.ImportPersistence;
 import com.soc.persistence.ImportSession;
+import com.soc.persistence.MySqlAnalyticsRepository;
+import com.soc.persistence.MySqlAlertInvestigationRepository;
+import com.soc.persistence.MySqlDatabase;
+import com.soc.persistence.MySqlSystemLogRepository;
+import com.soc.persistence.MySqlWatchlistRepository;
+import com.soc.persistence.MySqlIncidentRepository;
 import com.soc.persistence.PersistenceException;
+import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
 import javafx.concurrent.Task;
 import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.DialogPane;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.Parent;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import org.slf4j.Logger;
@@ -48,14 +82,22 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneId;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 public class MainDashboardController {
     private static final Logger LOGGER = LoggerFactory.getLogger(MainDashboardController.class);
@@ -65,6 +107,18 @@ public class MainDashboardController {
 
     @FXML
     private BorderPane root;
+    @FXML
+    private StackPane centerHost;
+    @FXML
+    private ScrollPane contentScrollPane;
+    @FXML
+    private VBox dashboardView;
+    @FXML
+    private javafx.scene.control.TabPane dashboardTabs;
+    @FXML
+    private Label pageTitleLabel;
+    @FXML
+    private Label pageSubtitleLabel;
     @FXML
     private CheckBox darkThemeToggle;
     @FXML
@@ -77,6 +131,28 @@ public class MainDashboardController {
     private TableColumn<IntrusionAlert, String> alertTypeColumn;
     @FXML
     private TableColumn<IntrusionAlert, RiskLevel> severityColumn;
+    @FXML
+    private TextField alertSearchField;
+    @FXML
+    private ComboBox<RiskLevel> alertSeverityFilter;
+    @FXML
+    private ComboBox<String> alertRuleFilter;
+    @FXML
+    private DatePicker alertFromDate;
+    @FXML
+    private DatePicker alertToDate;
+    @FXML
+    private TextField trafficSearchField;
+    @FXML
+    private ComboBox<Protocol> trafficProtocolFilter;
+    @FXML
+    private TextField trafficPortFilter;
+    @FXML
+    private Button trafficPauseButton;
+    @FXML
+    private CheckBox trafficAutoScroll;
+    @FXML
+    private Label trafficFilterStatusLabel;
     @FXML
     private TableView<ImportSession> importHistoryTable;
     @FXML
@@ -136,6 +212,8 @@ public class MainDashboardController {
     @FXML
     private Label interfaceHelpLabel;
     @FXML
+    private Label currentUserLabel;
+    @FXML
     private Label databaseStatusLabel;
     @FXML
     private Label packetsValue;
@@ -164,6 +242,8 @@ public class MainDashboardController {
     @FXML
     private Button stopCaptureButton;
     @FXML
+    private Button logoutButton;
+    @FXML
     private CheckBox portScanEnabled;
     @FXML
     private CheckBox synEnabled;
@@ -179,12 +259,25 @@ public class MainDashboardController {
     private TextField observationWindow;
 
     private final ObservableList<IntrusionAlert> alerts = FXCollections.observableArrayList();
+    private FilteredList<IntrusionAlert> visibleAlerts;
+    private FilteredList<NetworkPacket> visibleTraffic;
+    private final Set<NetworkPacket> suppressedLiveTraffic =
+            Collections.newSetFromMap(new IdentityHashMap<>());
     private final ObservableList<NetworkPacket> traffic = FXCollections.observableArrayList();
     private final ObservableList<ImportSession> importHistory = FXCollections.observableArrayList();
     private final ObservableList<ObservedEndpoint> observedEndpoints = FXCollections.observableArrayList();
     private final ImportPersistence persistence;
+    private final AuthSession session;
+    private final Consumer<AuthSession> logoutHandler;
+    private final MySqlDatabase database;
+    private final AuthenticationService authenticationService;
+    private final SystemLogService systemLogService;
+    private final AlertInvestigationService alertInvestigationService;
+    private final MonitoringAccessService monitoringAccess;
+    private final DetectionRuleService detectionRuleService;
     private final String persistenceFailure;
     private final PcapImportService importService;
+    private final AuthorizedPcapImportService authorizedImportService;
     private final LivePacketSource livePacketSource;
     private final LiveCaptureService liveCaptureService;
     private final ExecutorService captureControlExecutor = Executors.newSingleThreadExecutor(task -> {
@@ -197,24 +290,50 @@ public class MainDashboardController {
         thread.setDaemon(true);
         return thread;
     });
+    private final ExecutorService systemLogExecutor = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "sentinel-dashboard-system-log");
+        thread.setDaemon(true);
+        return thread;
+    });
     private Path selectedFile;
     private Task<ImportTaskResult> activeImport;
     private AtomicBoolean importCancellation;
     private boolean closed;
     private boolean persistenceReady;
+    private boolean trafficUpdatesPaused;
     private LiveCaptureState lastCaptureState = LiveCaptureState.IDLE;
+    private Parent operationalModulesRoot;
+    private OperationalModulesController operationalModulesController;
 
     public MainDashboardController(
             ImportPersistence persistence,
             DetectionRuleSettings initialRuleSettings,
-            String persistenceFailure) {
+            String persistenceFailure,
+            AuthSession session,
+            Consumer<AuthSession> logoutHandler,
+            MySqlDatabase database,
+            AuthenticationService authenticationService) {
         this.persistence = persistence;
+        this.session = session;
+        this.logoutHandler = logoutHandler;
+        this.database = database;
+        this.authenticationService = authenticationService;
+        this.systemLogService = database == null ? null
+                : new SystemLogService(new MySqlSystemLogRepository(database));
+        this.alertInvestigationService = database == null ? null
+                : new AlertInvestigationService(new MySqlAlertInvestigationRepository(database));
+        this.monitoringAccess = new MonitoringAccessService(session);
+        this.detectionRuleService = persistence == null
+                ? null : new DetectionRuleService(persistence, session);
         this.persistenceFailure = persistenceFailure;
         this.importService = persistence == null ? null : new PcapImportService(PCAP_LIMITS, persistence);
+        this.authorizedImportService = importService == null
+                ? null : new AuthorizedPcapImportService(importService, session);
         this.livePacketSource = new Pcap4jLivePacketSource();
         this.liveCaptureService = persistence == null ? null : new LiveCaptureService(
                 persistence,
                 livePacketSource,
+                session,
                 snapshot -> {
                     try {
                         Platform.runLater(() -> {
@@ -255,7 +374,15 @@ public class MainDashboardController {
                 }
             }
         });
-        alertTable.setItems(alerts);
+        visibleAlerts = new FilteredList<>(alerts, alert -> true);
+        alertTable.setItems(visibleAlerts);
+        alertSeverityFilter.setItems(FXCollections.observableArrayList(RiskLevel.values()));
+        alertRuleFilter.setItems(FXCollections.observableArrayList("PORT_SCAN", "SYN_RATE", "ICMP_RATE"));
+        alertSearchField.textProperty().addListener((observable, oldValue, newValue) -> filterAlerts());
+        alertSeverityFilter.valueProperty().addListener((observable, oldValue, newValue) -> filterAlerts());
+        alertRuleFilter.valueProperty().addListener((observable, oldValue, newValue) -> filterAlerts());
+        alertFromDate.valueProperty().addListener((observable, oldValue, newValue) -> filterAlerts());
+        alertToDate.valueProperty().addListener((observable, oldValue, newValue) -> filterAlerts());
         historyStartedColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(
                         TIMESTAMP_FORMAT.format(cell.getValue().startedAt())));
@@ -277,9 +404,12 @@ public class MainDashboardController {
         trafficTimeColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(TIMESTAMP_FORMAT.format(cell.getValue().timestamp())));
         trafficSourceColumn.setCellValueFactory(cell ->
-                new javafx.beans.property.SimpleStringProperty(cell.getValue().sourceAddress().orElse("—")));
+                new javafx.beans.property.SimpleStringProperty(
+                        cell.getValue().sourceAddress().orElse("—") + portText(cell.getValue().sourcePort())));
         trafficDestinationColumn.setCellValueFactory(cell ->
-                new javafx.beans.property.SimpleStringProperty(cell.getValue().destinationAddress().orElse("—")));
+                new javafx.beans.property.SimpleStringProperty(
+                        cell.getValue().destinationAddress().orElse("—")
+                                + portText(cell.getValue().destinationPort())));
         trafficProtocolColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().protocol().name()));
         trafficLengthColumn.setCellValueFactory(cell ->
@@ -289,7 +419,12 @@ public class MainDashboardController {
                         cell.getValue().tcpFlags().map(Object::toString).orElse("—")));
         trafficDnsColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().dnsQueryName().orElse("—")));
-        trafficTable.setItems(traffic);
+        visibleTraffic = new FilteredList<>(traffic, packet -> true);
+        trafficTable.setItems(visibleTraffic);
+        trafficProtocolFilter.setItems(FXCollections.observableArrayList(Protocol.values()));
+        trafficSearchField.textProperty().addListener((observable, oldValue, newValue) -> filterTraffic());
+        trafficProtocolFilter.valueProperty().addListener((observable, oldValue, newValue) -> filterTraffic());
+        trafficPortFilter.textProperty().addListener((observable, oldValue, newValue) -> filterTraffic());
         endpointIpColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().ipAddress()));
         endpointMacColumn.setCellValueFactory(cell ->
@@ -309,6 +444,18 @@ public class MainDashboardController {
         stopCaptureButton.setDisable(true);
         importProgressBar.setProgress(0);
         applyRuleSettings(initialRuleSettings);
+        currentUserLabel.setText(session.currentUser().username() + " · " + session.currentUser().role());
+        boolean canMonitor = session.currentUser().role() != UserRole.VIEWER;
+        chooseFileButton.setDisable(!canMonitor);
+        startImportButton.setDisable(!canMonitor);
+        saveRulesButton.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        portScanEnabled.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        synEnabled.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        icmpEnabled.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        portScanThreshold.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        synThreshold.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        icmpThreshold.setDisable(session.currentUser().role() != UserRole.ADMIN);
+        observationWindow.setDisable(session.currentUser().role() != UserRole.ADMIN);
         refreshInterfacesAsync();
         if (persistence == null) {
             databaseStatusLabel.setText("DATABASE UNAVAILABLE");
@@ -392,6 +539,7 @@ public class MainDashboardController {
         }
         importHistoryTable.getSelectionModel().clearSelection();
         traffic.clear();
+        suppressedLiveTraffic.clear();
         observedEndpoints.clear();
         importStatusLabel.setText("Starting passive live capture on " + interfaceName + "...");
         setControlsBusy(false);
@@ -432,7 +580,9 @@ public class MainDashboardController {
 
         if (snapshot.state() == LiveCaptureState.RUNNING
                 || snapshot.state() == LiveCaptureState.STOPPING) {
-            traffic.setAll(snapshot.recentTraffic());
+            if (!trafficUpdatesPaused) {
+                applyLiveTraffic(snapshot.recentTraffic());
+            }
             alerts.setAll(snapshot.recentAlerts());
             observedEndpoints.setAll(snapshot.observedEndpoints());
             packetsValue.setText(Long.toString(snapshot.packetsCaptured()));
@@ -448,6 +598,18 @@ public class MainDashboardController {
                     "Live capture stopped and persisted: " + snapshot.packetsCaptured() + " packets, "
                             + snapshot.packetsParsed() + " parsed, " + snapshot.alertsGenerated()
                             + " findings generated for " + interfaceText + ".");
+        }
+        if (previousState != snapshot.state()) {
+            switch (snapshot.state()) {
+                case RUNNING -> recordSystemLogAsync(
+                        "CAPTURE_STARTED", SystemLogSeverity.INFO, "Live capture started", true);
+                case STOPPED -> recordSystemLogAsync(
+                        "CAPTURE_STOPPED", SystemLogSeverity.INFO, "Live capture stopped", true);
+                case FAILED -> recordSystemLogAsync(
+                        "CAPTURE_FAILED", SystemLogSeverity.ERROR, "Live capture failed", false);
+                default -> {
+                }
+            }
         }
         if (snapshot.failureMessage().isPresent()) {
             String failure = snapshot.failureMessage().orElseThrow();
@@ -473,6 +635,12 @@ public class MainDashboardController {
     private void handleChooseFile() {
         if (!persistenceReady || closed
                 || liveCaptureService != null && isCaptureActive(liveCaptureService.snapshot().state())) {
+            return;
+        }
+        try {
+            monitoringAccess.requireMonitoringAccess();
+        } catch (AuthorizationException exception) {
+            showAccessDenied(exception);
             return;
         }
         FileChooser chooser = new FileChooser();
@@ -511,7 +679,14 @@ public class MainDashboardController {
                 || liveCaptureService != null && isCaptureActive(liveCaptureService.snapshot().state())) {
             return;
         }
-        DetectionRuleSettings ruleSettings = readRuleSettings();
+        try {
+            monitoringAccess.requireMonitoringAccess();
+        } catch (AuthorizationException exception) {
+            showAccessDenied(exception);
+            return;
+        }
+        DetectionRuleSettings ruleSettings = session.currentUser().role() == UserRole.ADMIN
+                ? readRuleSettings() : detectionRuleService.load();
         if (ruleSettings == null) {
             return;
         }
@@ -521,9 +696,11 @@ public class MainDashboardController {
         Task<ImportTaskResult> task = new Task<>() {
             @Override
             protected ImportTaskResult call() throws Exception {
-                persistence.saveRuleSettings(ruleSettings);
+                if (session.currentUser().role() == UserRole.ADMIN) {
+                    detectionRuleService.update(ruleSettings);
+                }
                 updateMessage("Creating import history and validating PCAP header...");
-                ImportSummary summary = importService.importFile(
+                ImportSummary summary = authorizedImportService.importFile(
                         importPath,
                         importId,
                         ruleSettings,
@@ -548,8 +725,11 @@ public class MainDashboardController {
             importStatusLabel.textProperty().unbind();
             importProgressBar.progressProperty().unbind();
             ImportSummary result = task.getValue().summary();
+            recordSystemLogAsync("PCAP_IMPORT_COMPLETED", SystemLogSeverity.INFO,
+                    "PCAP import completed and persisted", true);
             importHistoryTable.getSelectionModel().clearSelection();
             traffic.setAll(result.trafficSample());
+            suppressedLiveTraffic.clear();
             packetsValue.setText(Long.toString(result.packetsParsed()));
             sourceIpsValue.setText(Integer.toString(result.trackedSources()));
             sourceStatusLabel.setText("SOURCE IMPORTED");
@@ -606,9 +786,13 @@ public class MainDashboardController {
             }
             if (failure instanceof CancellationException) {
                 LOGGER.info("PCAP import cancelled for '{}'", importPath.getFileName());
+                recordSystemLogAsync("PCAP_IMPORT_CANCELLED", SystemLogSeverity.WARNING,
+                        "PCAP import was cancelled", false);
             } else {
                 LOGGER.error("PCAP import task failed for '{}': {}",
                         importPath.getFileName(), message, failure);
+                recordSystemLogAsync("PCAP_IMPORT_FAILED", SystemLogSeverity.ERROR,
+                        "PCAP import failed", false);
             }
             activeImport = null;
             importCancellation = null;
@@ -637,7 +821,7 @@ public class MainDashboardController {
         Task<Void> task = new Task<>() {
             @Override
             protected Void call() {
-                persistence.saveRuleSettings(ruleSettings);
+                detectionRuleService.update(ruleSettings);
                 return null;
             }
         };
@@ -647,6 +831,8 @@ public class MainDashboardController {
                 return;
             }
             importStatusLabel.setText("Detection rule configuration saved.");
+            recordSystemLogAsync("DETECTION_RULES_UPDATED", SystemLogSeverity.INFO,
+                    "Detection rule settings updated", true);
             setControlsBusy(false);
         });
         task.setOnFailed(event -> {
@@ -701,20 +887,236 @@ public class MainDashboardController {
     }
 
     @FXML
+    private void handleLogout() {
+        shutdown();
+        logoutHandler.accept(session);
+        session.logout();
+    }
+
+    @FXML
+    private void handleNavigation(ActionEvent event) {
+        String module = ((Button) event.getSource()).getText();
+        switch (module) {
+            case "Dashboard" -> showDashboardPage("Dashboard", "Security monitoring overview", -1);
+            case "Network Monitoring" ->
+                    showDashboardPage("Network Monitoring", "Live capture and interface status", -1);
+            case "Live Traffic" ->
+                    showDashboardPage("Live Traffic", "Recent parsed packet metadata", 2);
+            case "Intrusion Alerts" ->
+                    showDashboardPage("Intrusion Alerts", "Detection findings from stored imports and live sessions", 0);
+            case "Detection Rules" ->
+                    showDashboardPage("Detection Rules", "Configure the existing detection engine", -1);
+            case "Packet Analysis" ->
+                    showDashboardPage("Packet Analysis", "Inspect parsed packet metadata only", 2);
+            case "IP Watchlist", "Incident Management", "Reports & Analytics", "System Logs", "Account Management", "Settings" ->
+                    showOperationalPage(module);
+            default -> LOGGER.warn("No navigation route is configured for '{}'", module);
+        }
+    }
+
+    private void showDashboardPage(String title, String subtitle, int selectedTab) {
+        centerHost.getChildren().setAll(dashboardView);
+        contentScrollPane.setVvalue(0);
+        if (selectedTab >= 0) {
+            dashboardTabs.getSelectionModel().select(selectedTab);
+        }
+        pageTitleLabel.setText(title);
+        pageSubtitleLabel.setText(subtitle);
+    }
+
+    private void showOperationalPage(String module) {
+        if (operationalModulesRoot == null) {
+            try {
+                FXMLLoader loader = new FXMLLoader(
+                        MainDashboardController.class.getResource("/com/soc/ui/view/OperationalModules.fxml"));
+                loader.setControllerFactory(controllerType -> {
+                    if (controllerType == OperationalModulesController.class) {
+                        IpWatchlistService watchlist = database == null ? null
+                                : new IpWatchlistService(new MySqlWatchlistRepository(database));
+                        AnalyticsService analytics = database == null ? null
+                                : new AnalyticsService(new MySqlAnalyticsRepository(database));
+                        SystemLogService logs = database == null ? null
+                                : new SystemLogService(new MySqlSystemLogRepository(database));
+                        IncidentService incidents = database == null ? null
+                                : new IncidentService(new MySqlIncidentRepository(database));
+                        return new OperationalModulesController(
+                                session, watchlist, analytics, logs, incidents, authenticationService, persistenceFailure);
+                    }
+                    throw new IllegalStateException("Unsupported operational controller: " + controllerType.getName());
+                });
+                operationalModulesRoot = loader.load();
+                operationalModulesController = loader.getController();
+            } catch (IOException | RuntimeException exception) {
+                LOGGER.error("Unable to load operational modules", exception);
+                pageSubtitleLabel.setText("Unable to load this module. See the application log for details.");
+                return;
+            }
+        }
+        centerHost.getChildren().setAll(operationalModulesRoot);
+        contentScrollPane.setVvalue(0);
+        pageTitleLabel.setText(module);
+        pageSubtitleLabel.setText("Operational data is read from the configured MySQL database.");
+        operationalModulesController.selectModule(module);
+    }
+
+    private void showAccessDenied(AuthorizationException exception) {
+        importStatusLabel.setText(exception.getMessage());
+        LOGGER.warn("Authorization denied for user '{}': {}",
+                session.isAuthenticated() ? session.currentUser().username() : "signed-out",
+                exception.getMessage());
+    }
+
+    @FXML
     private void handleShowAlertDetails(MouseEvent event) {
         if (event.getClickCount() < 2) {
             return;
         }
+
         IntrusionAlert selected = alertTable.getSelectionModel().getSelectedItem();
         if (selected == null) {
             return;
         }
-        Alert detail = new Alert(Alert.AlertType.INFORMATION);
-        detail.setTitle("Detection evidence");
+        Task<Optional<String>> task = new Task<>() {
+            @Override
+            protected Optional<String> call() {
+                return alertInvestigationService == null
+                        ? Optional.empty()
+                        : alertInvestigationService.findNote(session, selected.id());
+            }
+        };
+        task.setOnSucceeded(done -> {
+            if (!closed) {
+                showAlertDetailsDialog(selected, task.getValue().orElse(""));
+            }
+        });
+        task.setOnFailed(failed -> {
+            if (!closed) {
+                importStatusLabel.setText("Unable to load alert investigation details.");
+                LOGGER.error("Unable to load investigation details for alert {}", selected.id(), task.getException());
+            }
+        });
+        importExecutor.execute(task);
+    }
+
+    private void showAlertDetailsDialog(IntrusionAlert selected, String savedNote) {
+        Dialog<ButtonType> detail = new Dialog<>();
+        detail.setTitle("Detection evidence and investigation");
         detail.setHeaderText(selected.ruleName() + " (" + selected.ruleId() + ") · " + selected.severity());
-        detail.setContentText(selected.description() + "\n\n" + selected.evidence()
-                + "\n\nStatus: " + AlertStatus.NEW
+        DialogPane pane = detail.getDialogPane();
+        TextArea evidence = new TextArea(selected.description() + "\n\n" + selected.evidence()
+                + "\n\nStatus: " + selected.status()
+                + "\nDetected: " + TIMESTAMP_FORMAT.format(selected.timestamp())
+                + "\nSource: " + selected.sourceAddress().orElse("—")
+                + "\nDestination: " + selected.destinationAddress().orElse("—")
                 + "\nImport ID: " + selected.importId());
+        evidence.setEditable(false);
+        evidence.setWrapText(true);
+        evidence.setPrefRowCount(8);
+        TextArea note = new TextArea(savedNote);
+        note.setPromptText("Analyst investigation note");
+        note.setWrapText(true);
+        note.setPrefRowCount(4);
+        ChoiceBox<AlertStatus> status = new ChoiceBox<>(FXCollections.observableArrayList(AlertStatus.values()));
+        status.setValue(selected.status());
+        boolean canInvestigate = alertInvestigationService != null
+                && session.currentUser().role() != UserRole.VIEWER;
+        note.setEditable(canInvestigate);
+        status.setDisable(!canInvestigate);
+        pane.setContent(new VBox(10,
+                new Label("Observed detection evidence"), evidence,
+                new Label("Investigation status"), status,
+                new Label("Investigation note"), note));
+        ButtonType save = new ButtonType("Save investigation", ButtonBar.ButtonData.OK_DONE);
+        pane.getButtonTypes().setAll(canInvestigate
+                ? List.of(save, ButtonType.CANCEL)
+                : List.of(ButtonType.CLOSE));
+        detail.showAndWait().filter(button -> button == save).ifPresent(button ->
+                updateAlertInvestigation(selected, status.getValue(), note.getText()));
+    }
+
+    private void updateAlertInvestigation(IntrusionAlert alert, AlertStatus status, String note) {
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() {
+                alertInvestigationService.update(session, alert.id(), status, note);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> {
+            if (!closed) {
+                importStatusLabel.setText("Alert investigation updated.");
+                recordSystemLogAsync("ALERT_INVESTIGATION_UPDATED", SystemLogSeverity.INFO,
+                        "Alert investigation status or note updated", true);
+                loadLatestAlertsAsync();
+            }
+        });
+        task.setOnFailed(event -> {
+            if (!closed) {
+                Throwable failure = task.getException();
+                importStatusLabel.setText("Unable to update alert investigation: "
+                        + (failure == null ? "Unknown error" : failure.getMessage()));
+                LOGGER.error("Unable to update alert investigation for {}", alert.id(), failure);
+            }
+        });
+        importExecutor.execute(task);
+    }
+
+    @FXML
+    private void handleTrafficPause() {
+        trafficUpdatesPaused = !trafficUpdatesPaused;
+        trafficPauseButton.setText(trafficUpdatesPaused ? "Resume updates" : "Pause updates");
+        if (!trafficUpdatesPaused && liveCaptureService != null) {
+            applyLiveTraffic(liveCaptureService.snapshot().recentTraffic());
+        }
+        trafficFilterStatusLabel.setText(trafficUpdatesPaused
+                ? "Live traffic updates paused; capture and detection continue in the background."
+                : "Traffic display is bounded to recent packet metadata.");
+    }
+
+    @FXML
+    private void handleClearTraffic() {
+        if (liveCaptureService != null && isCaptureActive(liveCaptureService.snapshot().state())) {
+            suppressedLiveTraffic.addAll(liveCaptureService.snapshot().recentTraffic());
+        }
+        traffic.clear();
+        trafficFilterStatusLabel.setText(
+                "Displayed traffic cleared. Stored import/capture history is unchanged.");
+    }
+
+    @FXML
+    private void handlePacketDetails(MouseEvent event) {
+        if (event.getClickCount() < 2) {
+            return;
+        }
+        NetworkPacket packet = trafficTable.getSelectionModel().getSelectedItem();
+        if (packet == null) {
+            return;
+        }
+        String packetSource = packet.sourceAddress().orElse("");
+        String packetDestination = packet.destinationAddress().orElse("");
+        List<String> relatedAlerts = alerts.stream()
+                .filter(alert -> alert.sourceAddress().filter(address ->
+                                address.equals(packetSource) || address.equals(packetDestination)).isPresent()
+                        || alert.destinationAddress().filter(address ->
+                                address.equals(packetSource) || address.equals(packetDestination)).isPresent())
+                .map(alert -> alert.ruleId() + " · " + alert.severity() + " · " + alert.timestamp())
+                .limit(10)
+                .toList();
+        String details = "Timestamp: " + TIMESTAMP_FORMAT.format(packet.timestamp())
+                + "\nSource: " + packetSource + portText(packet.sourcePort())
+                + "\nDestination: " + packetDestination + portText(packet.destinationPort())
+                + "\nProtocol: " + packet.protocol()
+                + "\nPacket length: " + packet.packetLength()
+                + "\nTCP flags: " + packet.tcpFlags().map(Object::toString).orElse("—")
+                + "\nDNS query: " + packet.dnsQueryName().orElse("—")
+                + "\nSource MAC: " + packet.sourceMac().orElse("—")
+                + "\nDestination MAC: " + packet.destinationMac().orElse("—")
+                + "\nAlerts sharing an endpoint: "
+                + (relatedAlerts.isEmpty() ? "None in the currently loaded alert set." : String.join("\n", relatedAlerts));
+        Alert detail = new Alert(Alert.AlertType.INFORMATION);
+        detail.setTitle("Parsed packet metadata");
+        detail.setHeaderText(packet.protocol() + " packet");
+        detail.setContentText(details);
         detail.showAndWait();
     }
 
@@ -733,6 +1135,10 @@ public class MainDashboardController {
         }
         captureControlExecutor.shutdownNow();
         importExecutor.shutdownNow();
+        systemLogExecutor.shutdown();
+        if (operationalModulesController != null) {
+            operationalModulesController.shutdown();
+        }
     }
 
     @FXML
@@ -754,13 +1160,14 @@ public class MainDashboardController {
     private void setControlsBusy(boolean busy) {
         boolean captureActive = liveCaptureService != null
                 && isCaptureActive(liveCaptureService.snapshot().state());
+        boolean canEditRules = session.currentUser().role() == UserRole.ADMIN;
         chooseFileButton.setDisable(busy || captureActive || !persistenceReady);
         startImportButton.setDisable(
                 busy || captureActive || !persistenceReady || selectedFile == null);
         saveRulesButton.setDisable(busy || captureActive || !persistenceReady);
         cancelImportButton.setDisable(activeImport == null
                 || importCancellation != null && importCancellation.get());
-        boolean ruleControlsDisabled = busy || captureActive;
+        boolean ruleControlsDisabled = busy || captureActive || !canEditRules;
         portScanEnabled.setDisable(ruleControlsDisabled);
         synEnabled.setDisable(ruleControlsDisabled);
         icmpEnabled.setDisable(ruleControlsDisabled);
@@ -785,7 +1192,8 @@ public class MainDashboardController {
         startCaptureButton.setDisable(
                 closed || !persistenceReady || busy || active || noInterface);
         stopCaptureButton.setDisable(
-                closed || state != LiveCaptureState.RUNNING && state != LiveCaptureState.STARTING);
+                closed || session.currentUser().role() == UserRole.VIEWER
+                        || state != LiveCaptureState.RUNNING && state != LiveCaptureState.STARTING);
     }
 
     private static boolean isCaptureActive(LiveCaptureState state) {
@@ -893,6 +1301,88 @@ public class MainDashboardController {
         importExecutor.execute(task);
     }
 
+    private void filterAlerts() {
+        if (visibleAlerts == null) {
+            return;
+        }
+        String query = Optional.ofNullable(alertSearchField.getText()).orElse("").trim().toLowerCase();
+        RiskLevel severity = alertSeverityFilter.getValue();
+        String rule = alertRuleFilter.getValue();
+        Optional<java.time.Instant> from = dateStart(alertFromDate.getValue());
+        Optional<java.time.Instant> to = dateEnd(alertToDate.getValue());
+        visibleAlerts.setPredicate(alert ->
+                (query.isEmpty()
+                        || alert.sourceAddress().orElse("").toLowerCase().contains(query)
+                        || alert.destinationAddress().orElse("").toLowerCase().contains(query))
+                        && (severity == null || alert.severity() == severity)
+                        && (rule == null || alert.ruleId().equals(rule))
+                        && (from.isEmpty() || !alert.timestamp().isBefore(from.orElseThrow()))
+                        && (to.isEmpty() || !alert.timestamp().isAfter(to.orElseThrow())));
+    }
+
+    private void filterTraffic() {
+        if (visibleTraffic == null) {
+            return;
+        }
+        String query = Optional.ofNullable(trafficSearchField.getText()).orElse("").trim().toLowerCase();
+        Protocol protocol = trafficProtocolFilter.getValue();
+        String portText = Optional.ofNullable(trafficPortFilter.getText()).orElse("").trim();
+        OptionalInt port = OptionalInt.empty();
+        if (!portText.isEmpty()) {
+            try {
+                int parsed = Integer.parseInt(portText);
+                if (parsed < 0 || parsed > 65535) {
+                    throw new NumberFormatException("Port is out of range");
+                }
+                port = OptionalInt.of(parsed);
+                trafficFilterStatusLabel.setText("Filtering current packet metadata.");
+            } catch (NumberFormatException exception) {
+                trafficFilterStatusLabel.setText("Port filter must be a whole number from 0 to 65535.");
+                visibleTraffic.setPredicate(packet -> false);
+                return;
+            }
+        } else {
+            trafficFilterStatusLabel.setText(trafficUpdatesPaused
+                    ? "Live traffic updates paused; capture and detection continue in the background."
+                    : "Traffic display is bounded to recent packet metadata.");
+        }
+        OptionalInt selectedPort = port;
+        visibleTraffic.setPredicate(packet ->
+                (query.isEmpty()
+                        || packet.sourceAddress().orElse("").toLowerCase().contains(query)
+                        || packet.destinationAddress().orElse("").toLowerCase().contains(query))
+                        && (protocol == null || packet.protocol() == protocol)
+                        && (selectedPort.isEmpty()
+                        || packet.sourcePort().equals(selectedPort)
+                        || packet.destinationPort().equals(selectedPort)));
+    }
+
+    private void applyLiveTraffic(List<NetworkPacket> packets) {
+        suppressedLiveTraffic.removeIf(hidden ->
+                packets.stream().noneMatch(packet -> packet == hidden));
+        List<NetworkPacket> displayed = packets.stream()
+                .filter(packet -> !suppressedLiveTraffic.contains(packet))
+                .collect(Collectors.toList());
+        traffic.setAll(displayed);
+        if (trafficAutoScroll.isSelected() && !visibleTraffic.isEmpty()) {
+            trafficTable.scrollTo(visibleTraffic.size() - 1);
+        }
+    }
+
+    private static String portText(OptionalInt port) {
+        return port.isPresent() ? ":" + port.getAsInt() : "";
+    }
+
+    private static Optional<java.time.Instant> dateStart(LocalDate date) {
+        return Optional.ofNullable(date).map(value ->
+                value.atStartOfDay(ZoneId.systemDefault()).toInstant());
+    }
+
+    private static Optional<java.time.Instant> dateEnd(LocalDate date) {
+        return Optional.ofNullable(date).map(value ->
+                value.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().minusNanos(1));
+    }
+
     private void loadLatestAlertsAsync() {
         Task<List<IntrusionAlert>> task = new Task<>() {
             @Override
@@ -957,6 +1447,34 @@ public class MainDashboardController {
             return threshold;
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException(ruleName + " threshold must be a whole number.", exception);
+        }
+    }
+
+    private void recordSystemLogAsync(
+            String eventType,
+            SystemLogSeverity severity,
+            String description,
+            boolean succeeded) {
+        if (systemLogService == null || systemLogExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            systemLogExecutor.execute(() -> {
+                try {
+                    systemLogService.record(
+                            Optional.of(session.currentUser().username()),
+                            eventType,
+                            severity,
+                            description,
+                            succeeded);
+                } catch (AuthorizationException exception) {
+                    LOGGER.debug("Session ended before system event '{}' was persisted", eventType);
+                } catch (PersistenceException exception) {
+                    LOGGER.warn("Unable to persist system event '{}'", eventType, exception);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            LOGGER.debug("System log executor is closing; event '{}' was not persisted", eventType);
         }
     }
 }

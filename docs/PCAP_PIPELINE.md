@@ -72,7 +72,10 @@ with a MySQL advisory lock. Version 1 creates:
 - `detection_rule_configs`, with one row per supported rule.
 
 `schema_migrations` stores schema version and `sentinel_data_migrations` records explicit SQLite data imports.
-Indexes cover alert event time, import/time, rule ID, and severity. Event time is stored as integer seconds plus
+Version 2 adds `accounts`, `ip_watchlist`, `alert_investigations`, and `system_logs` without rewriting version 1
+records. Version 3 adds a source-IP index without rewriting alert rows. The investigation table stores the current
+workflow status and note, keyed to a persisted alert. Indexes cover alert event time, import/time, rule ID, severity,
+and source IP. Event time is stored as integer seconds plus
 nanoseconds to preserve the PCAP timestamp exactly; evidence is stored as text without Java object serialization.
 
 Import creation/completion and alert writes use transactions. Completion updates the session and inserts alerts
@@ -82,8 +85,14 @@ additional findings are reported as omitted. Dashboard reads remain bounded to 5
 queries) and 100 sessions. No automatic history pruning is performed. Missing rule rows use existing defaults;
 partial or inconsistent configuration is reported instead of silently replaced.
 
-MySQL DDL is not treated as transactional: startup uses idempotent `CREATE TABLE IF NOT EXISTS` statements and
-records a schema version only after all v1 tables are created. A startup lock prevents concurrent schema migration.
+The watchlist stores validated numeric IP/CIDR entries as investigation markers and does not change firewall state.
+Analytics aggregates persisted parsed-packet totals by live/offline source and persisted alert rows by time, severity,
+rule, and source IP. Packet-level metadata is not stored for historical reporting, so protocol distribution is not
+available. CSV exports use spreadsheet-formula escaping. System-event logs are separate from intrusion alerts and
+exclude credentials and packet payloads.
+
+MySQL DDL is not treated as transactional: startup uses idempotent schema creation and records each version only
+after its DDL succeeds. A startup lock prevents concurrent schema migration.
 Unknown future versions are rejected without resetting existing tables. The app account needs schema DDL privileges
 on `sentinel_noc`; setup is documented in [database/mysql/init.sql](../database/mysql/init.sql).
 

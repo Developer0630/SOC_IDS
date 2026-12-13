@@ -54,6 +54,17 @@
     -fx-border-color: #334155;
 }
 
+.app-content-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.app-content-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
 .topbar {
     -fx-border-width: 0 0 1 0;
 }
