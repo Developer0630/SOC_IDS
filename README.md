@@ -99,6 +99,16 @@ Groups can be collapsed, endpoints dragged, and the graph panned or zoomed; **Fi
 restore navigation or the calculated positions. Search and filters refresh after a short debounce, while layout
 calculation runs on the operational worker thread.
 
+The topology opens in a native JavaFX 3D view. It provides selectable endpoint/flow nodes, camera rotation,
+scroll zoom, right/middle-button pan, reset/fit controls, and logical zones labeled External Network,
+Gateway / Boundary, Internal Network, and Protected Assets. Zone labels are presentation-only; the application
+does not infer routers, firewalls, packet paths, or protected assets. The 2D view remains available through the
+view switch and uses the same snapshot and filters.
+
+Alert selection correlates in the snapshot at IP direction and observed-time level. Because an intrusion alert does
+not include protocol or ports, every matching flow between the alert source/destination IPs and within its flow
+time range is highlighted. Reverse traffic and flows outside that range remain distinct and are not synthesized.
+
 Live monitoring reuses the configured port-scan, bare-SYN-rate, and ICMP-rate heuristics and their event-time
 suppression behavior. It does not infer failed connections, identify users, run a device baseline, or confirm an
 incident. Alerts have no confidence field; authenticated analysts/admins can record an investigation status and

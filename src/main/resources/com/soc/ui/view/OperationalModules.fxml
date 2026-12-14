@@ -13,9 +13,13 @@
 <?import javafx.scene.control.TabPane?>
 <?import javafx.scene.control.TableColumn?>
 <?import javafx.scene.control.TableView?>
+<?import javafx.scene.control.SplitPane?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.control.TextArea?>
+<?import javafx.scene.control.TitledPane?>
 <?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.control.ToggleButton?>
+<?import javafx.scene.layout.FlowPane?>
 <?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.Priority?>
@@ -37,24 +41,32 @@
         <tabs>
             <Tab fx:id="topologyTab" text="Network Topology" closable="false">
                 <content>
-                    <VBox spacing="8" styleClass="section-panel">
+                    <VBox spacing="10" styleClass="section-panel">
                         <HBox spacing="10" alignment="CENTER_LEFT">
-                            <VBox spacing="3" HBox.hgrow="ALWAYS">
-                                <Label text="Network Topology" styleClass="section-title"/>
+                            <VBox spacing="2" HBox.hgrow="ALWAYS">
+                                <Label text="Network Topology · Sentinel Neural Planet" styleClass="section-title"/>
                                 <Label fx:id="topologySourceStateLabel"
                                        text="Observed IP flows · source not loaded"
                                        styleClass="section-description"/>
                             </VBox>
                             <Label fx:id="topologyUpdatedLabel" text="Not updated"
                                    styleClass="section-description"/>
+                            <ToggleButton fx:id="topology3DButton" text="3D Neural" selected="true"
+                                          onAction="#handleTopologyMode3D" styleClass="topology-mode-button"/>
+                            <ToggleButton fx:id="topology2DButton" text="2D Map"
+                                          onAction="#handleTopologyMode2D" styleClass="topology-mode-button"/>
                             <Button text="Refresh" onAction="#handleRefreshTopology"
                                     styleClass="primary-button"/>
                             <Button text="Fit to screen" onAction="#handleTopologyFit"
                                     styleClass="secondary-button"/>
+                            <Button text="Reset camera" onAction="#handleTopologyResetView"
+                                    styleClass="secondary-button"/>
+                            <ToggleButton fx:id="topologyDetailsToggleButton" text="Details" selected="true"
+                                          onAction="#handleToggleTopologyDetails" styleClass="secondary-button"/>
                         </HBox>
                         <HBox spacing="8" styleClass="topology-summary">
                             <VBox spacing="3" styleClass="topology-metric" HBox.hgrow="ALWAYS">
-                                <Label text="ENDPOINTS" styleClass="metric-label"/>
+                                <Label text="TOTAL ENDPOINTS" styleClass="metric-label"/>
                                 <Label fx:id="topologyEndpointCountLabel" text="—" styleClass="metric-value"/>
                             </VBox>
                             <VBox spacing="3" styleClass="topology-metric" HBox.hgrow="ALWAYS">
@@ -66,52 +78,80 @@
                                 <Label fx:id="topologyPacketCountLabel" text="—" styleClass="metric-value"/>
                             </VBox>
                             <VBox spacing="3" styleClass="topology-metric" HBox.hgrow="ALWAYS">
-                                <Label text="ALERT-RELATED" styleClass="metric-label"/>
-                                <Label fx:id="topologyAlertCountLabel" text="—" styleClass="metric-value"/>
+                                <Label text="ALERT ENDPOINTS" styleClass="metric-label"/>
+                                <Label fx:id="topologyAlertEndpointCountLabel" text="—" styleClass="metric-value"/>
+                            </VBox>
+                            <VBox spacing="3" styleClass="topology-metric" HBox.hgrow="ALWAYS">
+                                <Label text="ALERT FLOWS" styleClass="metric-label"/>
+                                <Label fx:id="topologyAlertFlowCountLabel" text="—" styleClass="metric-value"/>
                             </VBox>
                         </HBox>
-                        <HBox spacing="8" alignment="CENTER_LEFT">
+                        <FlowPane hgap="8" vgap="8" alignment="CENTER_LEFT" styleClass="topology-toolbar">
                             <TextField fx:id="topologyIpField" promptText="Search IP (Enter to focus)"
                                        prefWidth="185" onAction="#handleTopologySearch"/>
-                            <ComboBox fx:id="topologySourceCombo" promptText="Capture source" prefWidth="160"/>
-                            <DatePicker fx:id="topologyFromDate" promptText="From date"/>
-                            <DatePicker fx:id="topologyToDate" promptText="To date"/>
+                            <ComboBox fx:id="topologyAlertCombo" promptText="Focus alert" prefWidth="210"/>
+                            <ComboBox fx:id="topologySourceCombo" promptText="Data source" prefWidth="165"/>
+                            <DatePicker fx:id="topologyFromDate" promptText="From date" prefWidth="135"/>
+                            <DatePicker fx:id="topologyToDate" promptText="To date" prefWidth="135"/>
                             <ComboBox fx:id="topologyProtocolCombo" promptText="Protocol" prefWidth="125"/>
                             <CheckBox fx:id="topologyEndpointAlertsOnly" text="Alert endpoints"/>
                             <CheckBox fx:id="topologyConnectionAlertsOnly" text="Alert flows"/>
-                            <Region HBox.hgrow="ALWAYS"/>
-                            <Button text="−" onAction="#handleTopologyZoomOut" styleClass="secondary-button"/>
-                            <Button text="+" onAction="#handleTopologyZoomIn" styleClass="secondary-button"/>
-                            <Button text="Reset layout" onAction="#handleTopologyResetView"
+                            <Button text="Reset filters" onAction="#handleTopologyResetFilters"
                                     styleClass="secondary-button"/>
-                        </HBox>
+                            <HBox spacing="4" alignment="CENTER_LEFT">
+                                <Button text="−" onAction="#handleTopologyZoomOut" styleClass="secondary-button"/>
+                                <Button text="+" onAction="#handleTopologyZoomIn" styleClass="secondary-button"/>
+                            </HBox>
+                        </FlowPane>
                         <Label fx:id="topologyDataStatusLabel"
                                text="Choose a source to load the current observed packet sample."
                                styleClass="section-description" wrapText="true"/>
-                        <HBox spacing="10" VBox.vgrow="ALWAYS">
-                            <ScrollPane fx:id="topologyGraphScrollPane" fitToHeight="false" fitToWidth="false"
-                                        hbarPolicy="AS_NEEDED" vbarPolicy="AS_NEEDED"
-                                        styleClass="topology-graph-scroll" HBox.hgrow="ALWAYS">
-                                <content><StackPane fx:id="topologyGraphHost"/></content>
-                            </ScrollPane>
-                            <ScrollPane fitToWidth="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
-                                        prefWidth="300" minWidth="275" styleClass="topology-details-scroll">
-                                <content>
-                                    <VBox spacing="8" prefWidth="275" styleClass="topology-details">
-                                        <Label text="Investigation details" styleClass="section-title"/>
-                                        <Label text="Select a node or directed connection in the graph."
-                                               styleClass="section-description" wrapText="true"/>
-                                        <Label text="Endpoint" styleClass="topology-detail-heading"/>
-                                        <TextArea fx:id="topologyEndpointDetails" editable="false" wrapText="true"
-                                                  prefRowCount="11" promptText="Select an observed IP node."/>
-                                        <Label text="Connection" styleClass="topology-detail-heading"/>
-                                        <TextArea fx:id="topologyFlowDetails" editable="false" wrapText="true"
-                                                  prefRowCount="11" promptText="Select a directed flow edge."/>
-                                    </VBox>
-                                </content>
-                            </ScrollPane>
-                        </HBox>
-                        <Label text="Grouping uses IP address classes only; it does not infer a subnet, device role, or physical link. Packet samples are in-memory and bounded."
+                        <SplitPane fx:id="topologyMainSplit" dividerPositions="0.72"
+                                   VBox.vgrow="ALWAYS" minHeight="500" prefHeight="580"
+                                   styleClass="topology-split">
+                            <items>
+                                <ScrollPane fx:id="topologyGraphScrollPane" fitToHeight="true" fitToWidth="true"
+                                            hbarPolicy="AS_NEEDED" vbarPolicy="AS_NEEDED"
+                                            styleClass="topology-graph-scroll">
+                                    <content><StackPane fx:id="topologyGraphHost"/></content>
+                                </ScrollPane>
+                                <ScrollPane fx:id="topologyDetailsPane" fitToWidth="true"
+                                            hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
+                                            minWidth="260" prefWidth="320" styleClass="topology-details-scroll">
+                                    <content>
+                                        <VBox spacing="10" styleClass="topology-details">
+                                            <VBox spacing="2">
+                                                <Label text="Investigation Details" styleClass="section-title"/>
+                                                <Label text="Inspect observed endpoints, directed flows, and correlated alerts."
+                                                       styleClass="section-description" wrapText="true"/>
+                                            </VBox>
+                                            <TitledPane text="Endpoint Details" expanded="true" collapsible="true"
+                                                        styleClass="topology-detail-group">
+                                                <content>
+                                                    <TextArea fx:id="topologyEndpointDetails" editable="false" wrapText="true"
+                                                              prefRowCount="9" promptText="Select an endpoint node in the Neural Planet or 2D map."/>
+                                                </content>
+                                            </TitledPane>
+                                            <TitledPane text="Connection Details" expanded="true" collapsible="true"
+                                                        styleClass="topology-detail-group">
+                                                <content>
+                                                    <TextArea fx:id="topologyFlowDetails" editable="false" wrapText="true"
+                                                              prefRowCount="10" promptText="Select a directed flow edge."/>
+                                                </content>
+                                            </TitledPane>
+                                            <TitledPane text="Alert Details" expanded="true" collapsible="true"
+                                                        styleClass="topology-detail-group">
+                                                <content>
+                                                    <TextArea fx:id="topologyAlertDetails" editable="false" wrapText="true"
+                                                              prefRowCount="9" promptText="Select an alert to focus its observed Attack Path."/>
+                                                </content>
+                                            </TitledPane>
+                                        </VBox>
+                                    </content>
+                                </ScrollPane>
+                            </items>
+                        </SplitPane>
+                        <Label text="Neural Planet visualizes observed IP endpoints and directed flows only; no synthetic routers, gateways, or missing hops are inferred."
                                styleClass="section-description" wrapText="true"/>
                     </VBox>
                 </content>

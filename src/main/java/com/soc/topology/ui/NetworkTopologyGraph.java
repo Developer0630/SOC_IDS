@@ -1,5 +1,6 @@
 package com.soc.topology.ui;
 
+import com.soc.model.IntrusionAlert;
 import com.soc.topology.ForceDirectedTopologyLayout;
 import com.soc.topology.NetworkTopologySnapshot;
 import com.soc.topology.TopologyEndpoint;
@@ -45,6 +46,7 @@ public final class NetworkTopologyGraph extends Pane {
     private final Consumer<TopologyEndpoint> endpointSelection;
     private final Consumer<TopologyFlow> flowSelection;
     private final Consumer<String> groupSelection;
+    private final Consumer<IntrusionAlert> alertSelection;
     private final Map<String, Point2D> draggedPositions = new HashMap<>();
     private final Set<String> collapsedGroups = new HashSet<>();
     private final Map<String, Group> endpointGraphics = new HashMap<>();
@@ -60,14 +62,24 @@ public final class NetworkTopologyGraph extends Pane {
     private Point2D dragOffset;
     private Point2D dragStartPoint;
     private boolean movedNode;
+    private IntrusionAlert selectedAlert;
 
     public NetworkTopologyGraph(
             Consumer<TopologyEndpoint> endpointSelection,
             Consumer<TopologyFlow> flowSelection,
             Consumer<String> groupSelection) {
+        this(endpointSelection, flowSelection, groupSelection, alert -> {});
+    }
+
+    public NetworkTopologyGraph(
+            Consumer<TopologyEndpoint> endpointSelection,
+            Consumer<TopologyFlow> flowSelection,
+            Consumer<String> groupSelection,
+            Consumer<IntrusionAlert> alertSelection) {
         this.endpointSelection = Objects.requireNonNull(endpointSelection, "endpointSelection");
         this.flowSelection = Objects.requireNonNull(flowSelection, "flowSelection");
         this.groupSelection = Objects.requireNonNull(groupSelection, "groupSelection");
+        this.alertSelection = Objects.requireNonNull(alertSelection, "alertSelection");
         graphContent.getTransforms().add(zoom);
         getChildren().add(graphContent);
         setMinSize(900, 520);
@@ -109,7 +121,79 @@ public final class NetworkTopologyGraph extends Pane {
         if (selectedFlow != null && !snapshot.flows().contains(selectedFlow)) {
             selectedFlow = null;
         }
+        if (selectedAlert != null && snapshot.alerts().stream()
+                .noneMatch(alert -> alert.id().equals(selectedAlert.id()))) {
+            selectedAlert = null;
+        }
         render();
+    }
+
+    public void focusAlert(IntrusionAlert alert) {
+        if (snapshot == null) {
+            return;
+        }
+        selectedAlert = alert;
+        selectedIp = null;
+        selectedFlow = null;
+        if (alert.sourceAddress().isPresent()) {
+            String source = alert.sourceAddress().orElseThrow();
+            if (layout.positions().containsKey(source)) {
+                collapsedGroups.remove(layout.groups().stream()
+                        .filter(group -> group.positions().containsKey(source))
+                        .map(ForceDirectedTopologyLayout.Group::id)
+                        .findFirst().orElse(""));
+            }
+        }
+        if (alert.destinationAddress().isPresent()) {
+            String destination = alert.destinationAddress().orElseThrow();
+            if (layout.positions().containsKey(destination)) {
+                collapsedGroups.remove(layout.groups().stream()
+                        .filter(group -> group.positions().containsKey(destination))
+                        .map(ForceDirectedTopologyLayout.Group::id)
+                        .findFirst().orElse(""));
+            }
+        }
+        render();
+    }
+
+    public void clearSelection() {
+        selectedIp = null;
+        selectedFlow = null;
+        selectedAlert = null;
+        updateSelectionStyles();
+    }
+
+    public String getSelectedIp() {
+        return selectedIp;
+    }
+
+    public TopologyFlow getSelectedFlow() {
+        return selectedFlow;
+    }
+
+    public IntrusionAlert getSelectedAlert() {
+        return selectedAlert;
+    }
+
+    public void restoreSelection(String ip, TopologyFlow flow, IntrusionAlert alert) {
+        selectedIp = ip;
+        selectedFlow = flow;
+        selectedAlert = alert;
+        if (snapshot != null && layout != null) {
+            if (alert != null) {
+                alert.sourceAddress().ifPresent(src -> layout.groups().stream()
+                        .filter(g -> g.positions().containsKey(src))
+                        .findFirst().ifPresent(g -> collapsedGroups.remove(g.id())));
+                alert.destinationAddress().ifPresent(dst -> layout.groups().stream()
+                        .filter(g -> g.positions().containsKey(dst))
+                        .findFirst().ifPresent(g -> collapsedGroups.remove(g.id())));
+            } else if (ip != null) {
+                layout.groups().stream()
+                        .filter(g -> g.positions().containsKey(ip))
+                        .findFirst().ifPresent(g -> collapsedGroups.remove(g.id()));
+            }
+            render();
+        }
     }
 
     public void setDarkTheme(boolean darkTheme) {
@@ -387,7 +471,8 @@ public final class NetworkTopologyGraph extends Pane {
         graphic.setCursor(Cursor.HAND);
         boolean selected = flow.equals(selectedFlow);
         boolean emphasized = selected || selectedIp != null
-                && (selectedIp.equals(flow.sourceIp()) || selectedIp.equals(flow.destinationIp()));
+                && (selectedIp.equals(flow.sourceIp()) || selectedIp.equals(flow.destinationIp()))
+                || selectedAlert != null && flow.relatedAlertIds().contains(selectedAlert.id());
         Color color = selected ? SELECTED_COLOR
                 : flow.relatedAlertIds().isEmpty() ? NORMAL_EDGE : ALERT_COLOR;
         if (selectedIp != null && !emphasized && selectedFlow == null) {
@@ -460,12 +545,15 @@ public final class NetworkTopologyGraph extends Pane {
     }
 
     private void updateSelectionStyles() {
-        boolean hasSelection = selectedIp != null || selectedFlow != null;
+        boolean hasSelection = selectedIp != null || selectedFlow != null || selectedAlert != null;
         for (Map.Entry<String, Group> entry : endpointGraphics.entrySet()) {
             boolean incident = selectedFlow != null
                     && (entry.getKey().equals(selectedFlow.sourceIp())
                         || entry.getKey().equals(selectedFlow.destinationIp()));
-            boolean selected = entry.getKey().equals(selectedIp) || incident;
+            boolean alertEndpoint = selectedAlert != null
+                    && (selectedAlert.sourceAddress().map(entry.getKey()::equals).orElse(false)
+                        || selectedAlert.destinationAddress().map(entry.getKey()::equals).orElse(false));
+            boolean selected = entry.getKey().equals(selectedIp) || incident || alertEndpoint;
             entry.getValue().setOpacity(!hasSelection || selected ? 1 : 0.35);
             if (entry.getValue().getChildren().get(0) instanceof Circle node) {
                 node.setStroke(selected
@@ -477,7 +565,9 @@ public final class NetworkTopologyGraph extends Pane {
             TopologyFlow flow = entry.getKey();
             boolean related = selectedIp != null
                     && (selectedIp.equals(flow.sourceIp()) || selectedIp.equals(flow.destinationIp()));
-            boolean selected = flow.equals(selectedFlow);
+            boolean alertRelated = selectedAlert != null
+                    && flow.relatedAlertIds().contains(selectedAlert.id());
+            boolean selected = flow.equals(selectedFlow) || alertRelated;
             entry.getValue().setOpacity(!hasSelection || related || selected ? 1 : 0.2);
             entry.getValue().getChildren().stream()
                     .filter(Text.class::isInstance)

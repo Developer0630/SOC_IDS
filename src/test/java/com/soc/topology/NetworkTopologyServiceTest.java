@@ -165,6 +165,56 @@ class NetworkTopologyServiceTest {
         assertTrue(endpoint(snapshot, CLIENT).macAddresses().isEmpty());
     }
 
+    @Test
+    void correlatesAlertWithAllMatchingForwardFlowsButNotReverseOrOutsideTime() {
+        UUID alertId = UUID.randomUUID();
+        TopologyObservationSet observations = observation(
+                List.of(
+                        packet(0, CLIENT, 50000, SERVER, 443, Protocol.TCP, 60,
+                                Optional.empty(), Optional.empty()),
+                        packet(1, CLIENT, 50000, SERVER, 443, Protocol.TCP, 65,
+                                Optional.empty(), Optional.empty()),
+                        packet(1, CLIENT, 50001, SERVER, 8443, Protocol.TCP, 70,
+                                Optional.empty(), Optional.empty()),
+                        packet(1, CLIENT, 53000, SERVER, 53, Protocol.UDP, 30,
+                                Optional.empty(), Optional.empty()),
+                        packet(3, SERVER, 443, CLIENT, 50000, Protocol.TCP, 40,
+                                Optional.empty(), Optional.empty())),
+                List.of(alert(alertId, 1, CLIENT, SERVER)));
+
+        NetworkTopologySnapshot snapshot = service.aggregate(observations, TopologyFilters.all());
+
+        assertEquals(3, snapshot.flows().stream()
+                .filter(flow -> flow.sourceIp().equals(CLIENT)
+                        && flow.destinationIp().equals(SERVER)
+                        && flow.relatedAlertIds().contains(alertId))
+                .count());
+        assertFalse(snapshot.flows().stream()
+                .filter(flow -> flow.sourceIp().equals(SERVER)
+                        && flow.destinationIp().equals(CLIENT))
+                .anyMatch(flow -> flow.relatedAlertIds().contains(alertId)));
+        assertTrue(snapshot.alerts().contains(observations.alerts().get(0)));
+    }
+
+    @Test
+    void doesNotCreateAttackPathForIncompleteAlertAddresses() {
+        UUID alertId = UUID.randomUUID();
+        IntrusionAlert incomplete = new IntrusionAlert(
+                alertId, START, Optional.empty(), Optional.of(SERVER),
+                "RULE", "Incomplete alert", RiskLevel.HIGH, "Missing source",
+                "Observed record", AlertStatus.NEW, UUID.randomUUID());
+        TopologyObservationSet observations = observation(
+                List.of(packet(0, CLIENT, 50000, SERVER, 443, Protocol.TCP, 60,
+                        Optional.empty(), Optional.empty())),
+                List.of(incomplete));
+
+        NetworkTopologySnapshot snapshot = service.aggregate(observations, TopologyFilters.all());
+
+        assertEquals(1, snapshot.flows().size());
+        assertTrue(snapshot.flows().get(0).relatedAlertIds().isEmpty());
+        assertEquals(List.of(incomplete), snapshot.alerts());
+    }
+
     private static TopologyObservationSet observation(
             List<NetworkPacket> packets,
             List<IntrusionAlert> alerts) {

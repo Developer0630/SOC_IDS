@@ -1,5 +1,7 @@
 package com.soc.topology;
 
+import com.soc.model.IntrusionAlert;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -13,7 +15,8 @@ public record NetworkTopologySnapshot(
         int observedFlowCount,
         List<TopologyEndpoint> endpoints,
         List<TopologyFlow> flows,
-        boolean displayLimitReached) {
+        boolean displayLimitReached,
+        List<IntrusionAlert> alerts) {
 
     public NetworkTopologySnapshot {
         Objects.requireNonNull(source, "source");
@@ -26,5 +29,21 @@ public record NetworkTopologySnapshot(
         }
         endpoints = List.copyOf(Objects.requireNonNull(endpoints, "endpoints"));
         flows = List.copyOf(Objects.requireNonNull(flows, "flows"));
+        alerts = List.copyOf(Objects.requireNonNull(alerts, "alerts"));
+    }
+
+    public NetworkTopologySnapshot(
+            TopologySource source,
+            String sourceDescription,
+            long totalParsedPackets,
+            int samplePacketCount,
+            int matchedPacketCount,
+            int observedEndpointCount,
+            int observedFlowCount,
+            List<TopologyEndpoint> endpoints,
+            List<TopologyFlow> flows,
+            boolean displayLimitReached) {
+        this(source, sourceDescription, totalParsedPackets, samplePacketCount, matchedPacketCount,
+                observedEndpointCount, observedFlowCount, endpoints, flows, displayLimitReached, List.of());
     }
 }

@@ -144,7 +144,8 @@ public final class NetworkTopologyService {
                 flows.size(),
                 displayedEndpoints,
                 displayedFlows,
-                displayedEndpoints.size() < filteredEndpointCount || displayedFlows.size() < flows.size());
+                displayedEndpoints.size() < filteredEndpointCount || displayedFlows.size() < flows.size(),
+                alerts);
     }
 
     private static List<NetworkPacket> latestSample(List<NetworkPacket> packets) {
@@ -187,8 +188,8 @@ public final class NetworkTopologyService {
                             && flow.key.destination().equals(destination.orElseThrow())
                             && within(alert.timestamp(), flow.firstSeen, flow.lastSeen))
                     .toList();
-            if (matches.size() == 1) {
-                matches.get(0).alertIds.add(alert.id());
+            for (FlowBuilder match : matches) {
+                match.alertIds.add(alert.id());
             }
         }
     }

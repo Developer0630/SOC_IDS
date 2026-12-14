@@ -14,6 +14,7 @@ import com.soc.model.Incident;
 import com.soc.model.IncidentStatus;
 import com.soc.model.IncidentStats;
 import com.soc.model.RiskLevel;
+import com.soc.model.IntrusionAlert;
 import com.soc.model.SystemLogEntry;
 import com.soc.model.SystemLogSeverity;
 import com.soc.model.WatchlistEntry;
@@ -28,6 +29,8 @@ import com.soc.topology.TopologyFlow;
 import com.soc.topology.TopologyObservationSet;
 import com.soc.topology.TopologySource;
 import com.soc.topology.ui.NetworkTopologyGraph;
+import com.soc.topology.ui.NetworkTopology3DGraph;
+import com.soc.topology.ui.NeuralPlanetLayout;
 import com.soc.service.AlertExportService;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -46,12 +49,14 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.StackPane;
 import javafx.animation.PauseTransition;
@@ -94,6 +99,7 @@ public final class OperationalModulesController {
     private final Function<TopologySource, TopologyObservationSet> topologySourceProvider;
     private final NetworkTopologyService topologyService = new NetworkTopologyService();
     private final ForceDirectedTopologyLayout topologyLayout = new ForceDirectedTopologyLayout();
+    private final NeuralPlanetLayout neuralPlanetLayout = new NeuralPlanetLayout();
     private final ExecutorService queryExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sentinel-operational-modules");
         thread.setDaemon(true);
@@ -112,6 +118,8 @@ public final class OperationalModulesController {
     private final PauseTransition topologyFilterDebounce = new PauseTransition(Duration.millis(350));
     private volatile TopologyViewState lastTopologyViewState;
     private TopologyViewState renderedTopologyViewState;
+    private NetworkTopologyGraph topology2DGraph;
+    private NetworkTopology3DGraph topology3DGraph;
 
     @FXML private Label moduleStatusLabel;
     @FXML private TabPane moduleTabs;
@@ -168,7 +176,15 @@ public final class OperationalModulesController {
     @FXML private Label topologyEndpointCountLabel;
     @FXML private Label topologyFlowCountLabel;
     @FXML private Label topologyPacketCountLabel;
-    @FXML private Label topologyAlertCountLabel;
+    @FXML private Label topologyAlertEndpointCountLabel;
+    @FXML private Label topologyAlertFlowCountLabel;
+    @FXML private ComboBox<IntrusionAlert> topologyAlertCombo;
+    @FXML private ToggleButton topology3DButton;
+    @FXML private ToggleButton topology2DButton;
+    @FXML private ToggleButton topologyDetailsToggleButton;
+    @FXML private SplitPane topologyMainSplit;
+    @FXML private ScrollPane topologyDetailsPane;
+    @FXML private TextArea topologyAlertDetails;
     @FXML private ScrollPane topologyGraphScrollPane;
     @FXML private StackPane topologyGraphHost;
     @FXML private TextArea topologyEndpointDetails;
@@ -218,16 +234,31 @@ public final class OperationalModulesController {
 
     @FXML
     private void initialize() {
-        NetworkTopologyGraph topologyGraph = new NetworkTopologyGraph(
+        topology2DGraph = new NetworkTopologyGraph(
                 this::showTopologyEndpointDetails,
                 this::showTopologyFlowDetails,
-                this::showTopologyGroupSelection);
-        topologyGraphHost.getChildren().setAll(topologyGraph);
-        topologyGraph.setDarkTheme(false);
+                this::showTopologyGroupSelection,
+                this::showTopologyAlertDetails);
+        topology3DGraph = new NetworkTopology3DGraph(
+                this::showTopologyEndpointDetails,
+                this::showTopologyFlowDetails,
+                this::showTopologyAlertDetails);
+        topology3DGraph.setStatusMessageConsumer(message -> topologyDataStatusLabel.setText(message));
+        topologyGraphScrollPane.setFitToWidth(true);
+        topologyGraphScrollPane.setFitToHeight(true);
+        topologyGraphHost.getChildren().setAll(topology3DGraph);
+        topology3DGraph.setDarkTheme(false);
         topologyGraphHost.sceneProperty().addListener((observable, oldScene, newScene) -> {
             if (newScene != null) {
-                topologyGraph.setDarkTheme(newScene.getStylesheets().stream()
-                        .anyMatch(stylesheet -> stylesheet.endsWith("dark.css")));
+                boolean dark = newScene.getStylesheets().stream()
+                        .anyMatch(stylesheet -> stylesheet.endsWith("dark.css"));
+                topology2DGraph.setDarkTheme(dark);
+                topology3DGraph.setDarkTheme(dark);
+            }
+        });
+        moduleTabs.getSelectionModel().selectedItemProperty().addListener((observable, oldTab, newTab) -> {
+            if (topology3DGraph != null) {
+                topology3DGraph.setActive(newTab == topologyTab && topology3DButton.isSelected());
             }
         });
         topologySourceCombo.setItems(FXCollections.observableArrayList(
@@ -250,6 +281,42 @@ public final class OperationalModulesController {
         topologyProtocols.addAll(java.util.Arrays.stream(com.soc.model.Protocol.values()).map(Enum::name).toList());
         topologyProtocolCombo.setItems(FXCollections.observableArrayList(topologyProtocols));
         topologyProtocolCombo.setValue("All protocols");
+        topologyAlertCombo.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(IntrusionAlert alert) {
+                if (alert == null) {
+                    return "No alert selected";
+                }
+                String source = alert.sourceAddress().map(value -> value).orElse("N/A");
+                String destination = alert.destinationAddress().map(value -> value).orElse("N/A");
+                return alert.severity() + " · " + source + " → " + destination;
+            }
+
+            @Override
+            public IntrusionAlert fromString(String value) {
+                return topologyAlertCombo.getItems().stream()
+                        .filter(alert -> toString(alert).equals(value)).findFirst().orElse(null);
+            }
+        });
+        topologyAlertCombo.valueProperty().addListener((observable, oldValue, alert) -> {
+            if (alert != null) {
+                handleTopologyAlertFocus(alert);
+            }
+        });
+        topology3DButton.selectedProperty().addListener((observable, oldValue, selected) -> {
+            if (selected) {
+                topology2DButton.setSelected(false);
+            } else if (!topology2DButton.isSelected()) {
+                topology3DButton.setSelected(true);
+            }
+        });
+        topology2DButton.selectedProperty().addListener((observable, oldValue, selected) -> {
+            if (selected) {
+                topology3DButton.setSelected(false);
+            } else if (!topology3DButton.isSelected()) {
+                topology2DButton.setSelected(true);
+            }
+        });
         topologyFilterDebounce.setOnFinished(event -> handleRefreshTopology());
         topologySourceCombo.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
         topologyFromDate.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
@@ -855,7 +922,7 @@ public final class OperationalModulesController {
             return;
         }
 
-        topologyDataStatusLabel.setText("Loading observed packet sample and calculating clustered layout...");
+        topologyDataStatusLabel.setText("Loading observed packet sample and computing Neural Planet & 2D layouts...");
         topologySourceStateLabel.setText(source == TopologySource.LIVE_CAPTURE
                 ? "Live capture · current in-memory sample"
                 : "PCAP import · latest successful in-memory sample");
@@ -870,7 +937,10 @@ public final class OperationalModulesController {
                 if (previous != null && previous.snapshot().equals(snapshot)) {
                     return previous;
                 }
-                TopologyViewState calculated = new TopologyViewState(snapshot, topologyLayout.calculate(snapshot));
+                TopologyViewState calculated = new TopologyViewState(
+                        snapshot,
+                        topologyLayout.calculate(snapshot),
+                        neuralPlanetLayout.calculate(snapshot));
                 lastTopologyViewState = calculated;
                 return calculated;
             }
@@ -882,8 +952,20 @@ public final class OperationalModulesController {
             TopologyViewState viewState = task.getValue();
             NetworkTopologySnapshot snapshot = viewState.snapshot();
             if (renderedTopologyViewState != viewState) {
-                topologyGraph().ifPresent(graph -> graph.setSnapshot(snapshot, viewState.layout()));
+                topology2DGraph.setSnapshot(snapshot, viewState.layout());
+                topology3DGraph.setSnapshot(snapshot, viewState.planetLayout());
                 renderedTopologyViewState = viewState;
+            }
+            IntrusionAlert previousAlert = topologyAlertCombo.getValue();
+            topologyAlertCombo.setItems(FXCollections.observableArrayList(snapshot.alerts()));
+            if (previousAlert != null) {
+                Optional<IntrusionAlert> matchingAlert = snapshot.alerts().stream()
+                        .filter(alert -> alert.id().equals(previousAlert.id()))
+                        .findFirst();
+                matchingAlert.ifPresent(alert -> topologyAlertCombo.setValue(alert));
+                if (matchingAlert.isEmpty()) {
+                    topologyAlertDetails.clear();
+                }
             }
             topologyEndpointDetails.clear();
             topologyFlowDetails.clear();
@@ -894,7 +976,8 @@ public final class OperationalModulesController {
                     .filter(endpoint -> !endpoint.relatedAlertIds().isEmpty()).count();
             long alertFlows = snapshot.flows().stream()
                     .filter(flow -> !flow.relatedAlertIds().isEmpty()).count();
-            topologyAlertCountLabel.setText(alertEndpoints + " endpoints · " + alertFlows + " flows");
+            topologyAlertEndpointCountLabel.setText(Long.toString(alertEndpoints));
+            topologyAlertFlowCountLabel.setText(Long.toString(alertFlows));
             topologyUpdatedLabel.setText("Updated " + TIMESTAMP_FORMAT.format(Instant.now()));
             String summary = "Source: " + snapshot.sourceDescription()
                     + " | Parsed total: " + snapshot.totalParsedPackets()
@@ -911,10 +994,14 @@ public final class OperationalModulesController {
                     ? "No observed packet flows match the current source and filters."
                     : "Topology refreshed from observed packet metadata.");
             if (focusTopologySearchAfterRefresh) {
-                topologyGraph().ifPresent(graph -> graph.focusEndpoint(
-                        topologyIpField.getText(),
-                        topologyGraphScrollPane.getViewportBounds().getWidth(),
-                        topologyGraphScrollPane.getViewportBounds().getHeight()));
+                if (topology3DButton.isSelected()) {
+                    topology3DGraph.focusEndpoint(topologyIpField.getText());
+                } else {
+                    topology2DGraph.focusEndpoint(
+                            topologyIpField.getText(),
+                            topologyGraphScrollPane.getViewportBounds().getWidth(),
+                            topologyGraphScrollPane.getViewportBounds().getHeight());
+                }
                 focusTopologySearchAfterRefresh = false;
             }
         });
@@ -944,25 +1031,73 @@ public final class OperationalModulesController {
     }
 
     @FXML
+    private void handleTopologyResetFilters() {
+        topologyFilterDebounce.stop();
+        topologyIpField.clear();
+        topologyFromDate.setValue(null);
+        topologyToDate.setValue(null);
+        topologyProtocolCombo.setValue("All protocols");
+        topologyEndpointAlertsOnly.setSelected(false);
+        topologyConnectionAlertsOnly.setSelected(false);
+        topologyAlertCombo.setValue(null);
+        topology3DGraph.clearSelection();
+        topology2DGraph.clearSelection();
+        topologyEndpointDetails.clear();
+        topologyFlowDetails.clear();
+        topologyAlertDetails.clear();
+        focusTopologySearchAfterRefresh = false;
+        handleRefreshTopology();
+    }
+
+    @FXML
+    private void handleToggleTopologyDetails() {
+        boolean show = topologyDetailsToggleButton.isSelected();
+        if (show) {
+            if (!topologyMainSplit.getItems().contains(topologyDetailsPane)) {
+                topologyMainSplit.getItems().add(topologyDetailsPane);
+                topologyMainSplit.setDividerPositions(0.72);
+            }
+        } else {
+            topologyMainSplit.getItems().remove(topologyDetailsPane);
+        }
+    }
+
+    @FXML
     private void handleTopologyZoomIn() {
-        topologyGraph().ifPresent(NetworkTopologyGraph::zoomIn);
+        if (topology3DButton.isSelected()) {
+            topology3DGraph.zoomIn();
+        } else {
+            topology2DGraph.zoomIn();
+        }
     }
 
     @FXML
     private void handleTopologyZoomOut() {
-        topologyGraph().ifPresent(NetworkTopologyGraph::zoomOut);
+        if (topology3DButton.isSelected()) {
+            topology3DGraph.zoomOut();
+        } else {
+            topology2DGraph.zoomOut();
+        }
     }
 
     @FXML
     private void handleTopologyResetView() {
-        topologyGraph().ifPresent(NetworkTopologyGraph::resetView);
+        if (topology3DButton.isSelected()) {
+            topology3DGraph.resetCamera();
+        } else {
+            topology2DGraph.resetView();
+        }
     }
 
     @FXML
     private void handleTopologyFit() {
-        topologyGraph().ifPresent(graph -> graph.fitToScreen(
-                topologyGraphScrollPane.getViewportBounds().getWidth(),
-                topologyGraphScrollPane.getViewportBounds().getHeight()));
+        if (topology3DButton.isSelected()) {
+            topology3DGraph.fitToView();
+        } else {
+            topology2DGraph.fitToScreen(
+                    topologyGraphScrollPane.getViewportBounds().getWidth(),
+                    topologyGraphScrollPane.getViewportBounds().getHeight());
+        }
     }
 
     private Optional<NetworkTopologyGraph> topologyGraph() {
@@ -972,20 +1107,66 @@ public final class OperationalModulesController {
                 .findFirst();
     }
 
+    @FXML
+    private void handleTopologyMode2D() {
+        if (!topology2DButton.isSelected()) {
+            topology2DButton.setSelected(true);
+        }
+        topology3DButton.setSelected(false);
+        String selectedIp = topology3DGraph.getSelectedIp();
+        TopologyFlow selectedFlow = topology3DGraph.getSelectedFlow();
+        IntrusionAlert selectedAlert = topology3DGraph.getSelectedAlert();
+        topology3DGraph.setActive(false);
+        topologyGraphScrollPane.setFitToWidth(false);
+        topologyGraphScrollPane.setFitToHeight(false);
+        topologyGraphHost.getChildren().setAll(topology2DGraph);
+        topology2DGraph.restoreSelection(selectedIp, selectedFlow, selectedAlert);
+        moduleStatusLabel.setText("Network Topology 2D view selected (filters and selection preserved).");
+    }
+
+    @FXML
+    private void handleTopologyMode3D() {
+        if (!topology3DButton.isSelected()) {
+            topology3DButton.setSelected(true);
+        }
+        topology2DButton.setSelected(false);
+        String selectedIp = topology2DGraph.getSelectedIp();
+        TopologyFlow selectedFlow = topology2DGraph.getSelectedFlow();
+        IntrusionAlert selectedAlert = topology2DGraph.getSelectedAlert();
+        topologyGraphScrollPane.setFitToWidth(true);
+        topologyGraphScrollPane.setFitToHeight(true);
+        topologyGraphHost.getChildren().setAll(topology3DGraph);
+        topology3DGraph.setActive(moduleTabs.getSelectionModel().getSelectedItem() == topologyTab);
+        topology3DGraph.restoreSelection(selectedIp, selectedFlow, selectedAlert);
+        moduleStatusLabel.setText("Sentinel Neural Planet 3D view selected (filters and selection preserved).");
+    }
+
+    private void handleTopologyAlertFocus(IntrusionAlert alert) {
+        NeuralPlanetLayout.AttackPathAssessment assessment = null;
+        if (topology3DButton.isSelected()) {
+            assessment = topology3DGraph.assessAndFocusAlert(alert);
+        } else {
+            if (renderedTopologyViewState != null) {
+                assessment = NeuralPlanetLayout.resolveAttackPath(renderedTopologyViewState.snapshot(), alert);
+                topologyDataStatusLabel.setText(assessment.statusMessage());
+            }
+            topology2DGraph.focusAlert(alert);
+        }
+        showTopologyAlertDetails(alert, assessment);
+    }
+
     private void showTopologyEndpointDetails(TopologyEndpoint endpoint) {
-        topologyEndpointDetails.setText("IP address: " + endpoint.ipAddress()
-                + "\nHostname: Unknown (not resolved from capture data)"
-                + "\nMAC address(es): " + (endpoint.macAddresses().isEmpty()
+        topologyEndpointDetails.setText("IP Address: " + endpoint.ipAddress()
+                + "\nMAC Address(es): " + (endpoint.macAddresses().isEmpty()
                         ? "N/A" : String.join(", ", endpoint.macAddresses()))
-                + "\nFirst seen: " + TIMESTAMP_FORMAT.format(endpoint.firstSeen())
-                + "\nLast seen: " + TIMESTAMP_FORMAT.format(endpoint.lastSeen())
-                + "\nPackets in selected sample: " + endpoint.packetCount()
-                + "\nBytes in selected sample: " + endpoint.byteCount()
-                + "\nDirected flows: " + endpoint.connectionCount()
+                + "\nPacket Count: " + endpoint.packetCount()
+                + "\nByte Count: " + endpoint.byteCount()
+                + "\nFirst Seen: " + TIMESTAMP_FORMAT.format(endpoint.firstSeen())
+                + "\nLast Seen: " + TIMESTAMP_FORMAT.format(endpoint.lastSeen())
+                + "\nDirected Flows: " + endpoint.connectionCount()
                 + "\nRelated IPs: " + (endpoint.relatedIps().isEmpty()
                         ? "None" : String.join(", ", endpoint.relatedIps()))
-                + "\nRelated alerts in selected source: " + formatIds(endpoint.relatedAlertIds())
-                + "\nRelated incidents: Not linked in packet observations.");
+                + "\nRelated Alerts: " + formatIds(endpoint.relatedAlertIds()));
         topologyFlowDetails.clear();
     }
 
@@ -1000,18 +1181,44 @@ public final class OperationalModulesController {
     }
 
     private void showTopologyFlowDetails(TopologyFlow flow) {
-        topologyFlowDetails.setText("Direction: " + flow.sourceIp() + portText(flow.sourcePort())
-                + " → " + flow.destinationIp() + portText(flow.destinationPort())
+        topologyFlowDetails.setText("Source IP: " + flow.sourceIp()
+                + "\nDestination IP: " + flow.destinationIp()
                 + "\nProtocol: " + flow.protocol()
-                + "\nSource port: " + optionalPort(flow.sourcePort())
-                + "\nDestination port: " + optionalPort(flow.destinationPort())
-                + "\nPackets in selected sample: " + flow.packetCount()
-                + "\nBytes in selected sample: " + flow.byteCount()
-                + "\nFirst seen: " + TIMESTAMP_FORMAT.format(flow.firstSeen())
-                + "\nLast seen: " + TIMESTAMP_FORMAT.format(flow.lastSeen())
-                + "\nRelated alerts in selected source: " + formatIds(flow.relatedAlertIds())
-                + "\nRelated incidents: Not linked in packet observations.");
+                + "\nSource Port: " + optionalPort(flow.sourcePort())
+                + "\nDestination Port: " + optionalPort(flow.destinationPort())
+                + "\nPacket Count: " + flow.packetCount()
+                + "\nByte Count: " + flow.byteCount()
+                + "\nFirst Seen: " + TIMESTAMP_FORMAT.format(flow.firstSeen())
+                + "\nLast Seen: " + TIMESTAMP_FORMAT.format(flow.lastSeen())
+                + "\nRelated Alerts: " + formatIds(flow.relatedAlertIds()));
         topologyEndpointDetails.clear();
+    }
+
+    private void showTopologyAlertDetails(IntrusionAlert alert) {
+        NeuralPlanetLayout.AttackPathAssessment assessment = renderedTopologyViewState == null
+                ? null
+                : NeuralPlanetLayout.resolveAttackPath(renderedTopologyViewState.snapshot(), alert);
+        showTopologyAlertDetails(alert, assessment);
+    }
+
+    private void showTopologyAlertDetails(
+            IntrusionAlert alert,
+            NeuralPlanetLayout.AttackPathAssessment assessment) {
+        String source = alert.sourceAddress().orElse("N/A");
+        String destination = alert.destinationAddress().orElse("N/A");
+        StringBuilder details = new StringBuilder();
+        details.append("Rule Name: ").append(alert.ruleName()).append(" (").append(alert.ruleId()).append(")")
+                .append("\nSeverity: ").append(alert.severity())
+                .append("\nTimestamp: ").append(TIMESTAMP_FORMAT.format(alert.timestamp()))
+                .append("\nStatus: ").append(alert.status())
+                .append("\nRecorded Source IP: ").append(source)
+                .append("\nRecorded Destination IP: ").append(destination)
+                .append("\nDescription: ").append(alert.description())
+                .append("\nEvidence: ").append(alert.evidence());
+        if (assessment != null) {
+            details.append("\nObserved Path: ").append(assessment.statusMessage());
+        }
+        topologyAlertDetails.setText(details.toString());
     }
 
     private static String formatIds(List<UUID> ids) {
@@ -1029,7 +1236,8 @@ public final class OperationalModulesController {
 
     private record TopologyViewState(
             NetworkTopologySnapshot snapshot,
-            ForceDirectedTopologyLayout.Layout layout) {
+            ForceDirectedTopologyLayout.Layout layout,
+            NeuralPlanetLayout.PlanetLayout planetLayout) {
     }
 
     @FXML
@@ -1094,11 +1302,20 @@ public final class OperationalModulesController {
 
     public void shutdown() {
         closed = true;
+        topologyFilterDebounce.stop();
+        if (topology3DGraph != null) {
+            topology3DGraph.shutdown();
+        }
         queryExecutor.shutdownNow();
     }
 
     public void setDarkTheme(boolean darkTheme) {
-        topologyGraph().ifPresent(graph -> graph.setDarkTheme(darkTheme));
+        if (topology2DGraph != null) {
+            topology2DGraph.setDarkTheme(darkTheme);
+        }
+        if (topology3DGraph != null) {
+            topology3DGraph.setDarkTheme(darkTheme);
+        }
     }
 
     private void applyReport(AnalyticsSnapshot report) {

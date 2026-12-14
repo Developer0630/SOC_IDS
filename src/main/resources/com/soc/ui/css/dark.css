@@ -137,23 +137,60 @@
 }
 
 .topology-graph-scroll, .topology-details-scroll {
-    -fx-background-color: #1F2937;
+    -fx-background-color: #0F172A;
     -fx-border-color: #334155;
-    -fx-border-radius: 4;
-    -fx-background-radius: 4;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
 }
 
 .topology-graph-scroll > .viewport {
-    -fx-background-color: #111827;
+    -fx-background-color: #060B18;
 }
 
 .topology-details-scroll > .viewport {
-    -fx-background-color: #1F2937;
+    -fx-background-color: #111827;
+}
+
+.topology-split {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.topology-split > .split-pane-divider {
+    -fx-background-color: #334155;
+    -fx-padding: 0 2 0 2;
 }
 
 .topology-details {
     -fx-padding: 12;
-    -fx-background-color: #1F2937;
+    -fx-background-color: #111827;
+}
+
+.topology-detail-group > .title {
+    -fx-background-color: #1E293B;
+    -fx-border-color: #334155;
+    -fx-border-radius: 4 4 0 0;
+    -fx-background-radius: 4 4 0 0;
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+}
+
+.topology-detail-group > .title > .text {
+    -fx-fill: #E2E8F0;
+}
+
+.topology-detail-group > .content {
+    -fx-background-color: #0F172A;
+    -fx-border-color: #334155;
+    -fx-padding: 6;
+}
+
+.topology-detail-group .text-area {
+    -fx-background-color: #0B1220;
+    -fx-text-fill: #E2E8F0;
+    -fx-control-inner-background: #0B1220;
+    -fx-font-family: "Consolas", "Segoe UI", monospace;
+    -fx-font-size: 11.5px;
 }
 
 .topology-summary {
@@ -161,17 +198,41 @@
 }
 
 .topology-metric {
-    -fx-padding: 9 12;
-    -fx-background-color: #1F2937;
-    -fx-border-color: #334155;
-    -fx-border-radius: 4;
-    -fx-background-radius: 4;
+    -fx-padding: 10 12;
+    -fx-background-color: #131E33;
+    -fx-border-color: #293855;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+}
+
+.topology-toolbar {
+    -fx-padding: 6 8;
+    -fx-background-color: #131E33;
+    -fx-border-color: #293855;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
 }
 
 .topology-detail-heading {
     -fx-text-fill: #CBD5E1;
     -fx-font-size: 12px;
     -fx-font-weight: bold;
+}
+
+.topology-mode-button {
+    -fx-background-color: #334155;
+    -fx-border-color: #475569;
+    -fx-text-fill: #CBD5E1;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-background-radius: 5;
+    -fx-border-radius: 5;
+}
+
+.topology-mode-button:selected {
+    -fx-background-color: #0284C7;
+    -fx-border-color: #38BDF8;
+    -fx-text-fill: #FFFFFF;
 }
 
 .metric-card {
