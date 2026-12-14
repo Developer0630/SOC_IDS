@@ -36,6 +36,8 @@
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
                 <Button fx:id="trafficNavButton" text="Live Traffic" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
+                <Button fx:id="topologyNavButton" text="Network Topology" onAction="#handleNavigation"
+                        styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
                 <Button fx:id="alertsNavButton" text="Intrusion Alerts" onAction="#handleNavigation"
                         styleClass="nav-button, nav-button-active" maxWidth="Infinity"/>
                 <Button fx:id="rulesNavButton" text="Detection Rules" onAction="#handleNavigation"

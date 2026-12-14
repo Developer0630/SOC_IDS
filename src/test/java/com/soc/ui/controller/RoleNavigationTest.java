@@ -27,5 +27,11 @@ class RoleNavigationTest {
                 "Incident Management", UserRole.VIEWER));
         assertTrue(MainDashboardController.isNavigationAllowed(
                 "Reports & Analytics", UserRole.ANALYST));
+        assertTrue(MainDashboardController.isNavigationAllowed(
+                "Network Topology", UserRole.ADMIN));
+        assertTrue(MainDashboardController.isNavigationAllowed(
+                "Network Topology", UserRole.ANALYST));
+        assertTrue(MainDashboardController.isNavigationAllowed(
+                "Network Topology", UserRole.VIEWER));
     }
 }

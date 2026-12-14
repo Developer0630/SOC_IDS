@@ -19,6 +19,14 @@ import com.soc.model.SystemLogSeverity;
 import com.soc.model.WatchlistEntry;
 import com.soc.persistence.PersistenceException;
 import com.soc.persistence.IncidentRepository;
+import com.soc.topology.NetworkTopologyService;
+import com.soc.topology.NetworkTopologySnapshot;
+import com.soc.topology.TopologyEndpoint;
+import com.soc.topology.TopologyFilters;
+import com.soc.topology.TopologyFlow;
+import com.soc.topology.TopologyObservationSet;
+import com.soc.topology.TopologySource;
+import com.soc.topology.ui.NetworkTopologyGraph;
 import com.soc.service.AlertExportService;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -44,6 +52,7 @@ import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import org.slf4j.Logger;
@@ -65,6 +74,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 public final class OperationalModulesController {
     private static final Logger LOGGER = LoggerFactory.getLogger(OperationalModulesController.class);
@@ -78,6 +88,8 @@ public final class OperationalModulesController {
     private final IncidentService incidentService;
     private final AuthenticationService authenticationService;
     private final String persistenceFailure;
+    private final Function<TopologySource, TopologyObservationSet> topologySourceProvider;
+    private final NetworkTopologyService topologyService = new NetworkTopologyService();
     private final ExecutorService queryExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sentinel-operational-modules");
         thread.setDaemon(true);
@@ -99,6 +111,7 @@ public final class OperationalModulesController {
     @FXML private Tab logsTab;
     @FXML private Tab incidentsTab;
     @FXML private Tab accountsTab;
+    @FXML private Tab topologyTab;
     @FXML private Tab settingsTab;
     @FXML private TextField watchlistSearchField;
     @FXML private TextField watchlistNetworkField;
@@ -133,6 +146,18 @@ public final class OperationalModulesController {
     @FXML private TextField accountSearchField;
     @FXML private ComboBox<UserRole> accountRoleCombo;
     @FXML private javafx.scene.control.Button toggleAccountButton;
+    @FXML private ComboBox<TopologySource> topologySourceCombo;
+    @FXML private DatePicker topologyFromDate;
+    @FXML private DatePicker topologyToDate;
+    @FXML private TextField topologyIpField;
+    @FXML private ComboBox<String> topologyProtocolCombo;
+    @FXML private javafx.scene.control.CheckBox topologyEndpointAlertsOnly;
+    @FXML private javafx.scene.control.CheckBox topologyConnectionAlertsOnly;
+    @FXML private Label topologyDataStatusLabel;
+    @FXML private ScrollPane topologyGraphScrollPane;
+    @FXML private StackPane topologyGraphHost;
+    @FXML private TextArea topologyEndpointDetails;
+    @FXML private TextArea topologyFlowDetails;
     @FXML private TableView<AccountSummary> accountsTable;
     @FXML private TableColumn<AccountSummary, String> accountUsernameColumn;
     @FXML private TableColumn<AccountSummary, String> accountEmailColumn;
@@ -164,7 +189,8 @@ public final class OperationalModulesController {
             SystemLogService systemLogService,
             IncidentService incidentService,
             AuthenticationService authenticationService,
-            String persistenceFailure) {
+            String persistenceFailure,
+            Function<TopologySource, TopologyObservationSet> topologySourceProvider) {
         this.session = Objects.requireNonNull(session, "session");
         this.watchlistService = watchlistService;
         this.analyticsService = analyticsService;
@@ -172,10 +198,43 @@ public final class OperationalModulesController {
         this.incidentService = incidentService;
         this.authenticationService = authenticationService;
         this.persistenceFailure = persistenceFailure;
+        this.topologySourceProvider = Objects.requireNonNull(topologySourceProvider, "topologySourceProvider");
     }
 
     @FXML
     private void initialize() {
+        NetworkTopologyGraph topologyGraph = new NetworkTopologyGraph(
+                this::showTopologyEndpointDetails,
+                this::showTopologyFlowDetails);
+        topologyGraphHost.getChildren().setAll(topologyGraph);
+        topologyGraph.setDarkTheme(false);
+        topologyGraphHost.sceneProperty().addListener((observable, oldScene, newScene) -> {
+            if (newScene != null) {
+                topologyGraph.setDarkTheme(newScene.getStylesheets().stream()
+                        .anyMatch(stylesheet -> stylesheet.endsWith("dark.css")));
+            }
+        });
+        topologySourceCombo.setItems(FXCollections.observableArrayList(
+                TopologySource.PCAP_IMPORT, TopologySource.LIVE_CAPTURE));
+        topologySourceCombo.setValue(TopologySource.PCAP_IMPORT);
+        topologySourceCombo.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(TopologySource source) {
+                return source == TopologySource.LIVE_CAPTURE ? "Live capture sample" : "Latest PCAP import";
+            }
+
+            @Override
+            public TopologySource fromString(String value) {
+                return "Live capture sample".equals(value)
+                        ? TopologySource.LIVE_CAPTURE : TopologySource.PCAP_IMPORT;
+            }
+        });
+        List<String> topologyProtocols = new ArrayList<>();
+        topologyProtocols.add("All protocols");
+        topologyProtocols.addAll(java.util.Arrays.stream(com.soc.model.Protocol.values()).map(Enum::name).toList());
+        topologyProtocolCombo.setItems(FXCollections.observableArrayList(topologyProtocols));
+        topologyProtocolCombo.setValue("All protocols");
+
         watchlistNetworkColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().networkCidr()));
         watchlistNoteColumn.setCellValueFactory(cell ->
@@ -267,6 +326,7 @@ public final class OperationalModulesController {
 
     public void selectModule(String moduleName) {
         Tab selected = switch (moduleName) {
+            case "Network Topology" -> topologyTab;
             case "IP Watchlist" -> watchlistTab;
             case "Incident Management" -> incidentsTab;
             case "Reports & Analytics" -> reportsTab;
@@ -297,6 +357,8 @@ public final class OperationalModulesController {
             handleRefreshLogs();
         } else if (selected == accountsTab) {
             handleRefreshAccounts();
+        } else if (selected == topologyTab) {
+            handleRefreshTopology();
         }
     }
 
@@ -741,6 +803,144 @@ public final class OperationalModulesController {
     }
 
     @FXML
+    private void handleRefreshTopology() {
+        TopologySource source = topologySourceCombo.getValue();
+        if (source == null) {
+            topologyDataStatusLabel.setText("Choose an observation source.");
+            return;
+        }
+        Optional<Instant> from = dateStart(topologyFromDate.getValue());
+        Optional<Instant> to = dateEnd(topologyToDate.getValue());
+        TopologyFilters filters;
+        try {
+            String protocolName = topologyProtocolCombo.getValue();
+            filters = new TopologyFilters(
+                    from,
+                    to,
+                    topologyIpField.getText(),
+                    protocolName == null || "All protocols".equals(protocolName)
+                            ? Optional.empty()
+                            : Optional.of(com.soc.model.Protocol.valueOf(protocolName)),
+                    topologyEndpointAlertsOnly.isSelected(),
+                    topologyConnectionAlertsOnly.isSelected());
+        } catch (IllegalArgumentException exception) {
+            topologyDataStatusLabel.setText(exception.getMessage());
+            return;
+        }
+
+        topologyDataStatusLabel.setText("Loading observed packet sample...");
+        moduleStatusLabel.setText("Building topology from the selected in-memory packet sample...");
+        Task<NetworkTopologySnapshot> task = new Task<>() {
+            @Override
+            protected NetworkTopologySnapshot call() {
+                TopologyObservationSet observations = topologySourceProvider.apply(source);
+                return topologyService.aggregate(observations, filters);
+            }
+        };
+        task.setOnSucceeded(event -> {
+            if (closed) {
+                return;
+            }
+            NetworkTopologySnapshot snapshot = task.getValue();
+            topologyGraph().ifPresent(graph -> graph.setSnapshot(snapshot));
+            topologyEndpointDetails.clear();
+            topologyFlowDetails.clear();
+            String summary = "Source: " + snapshot.sourceDescription()
+                    + " | Parsed total: " + snapshot.totalParsedPackets()
+                    + " | Sample: " + snapshot.samplePacketCount()
+                    + " | Matching packets: " + snapshot.matchedPacketCount()
+                    + " | Endpoints: " + snapshot.endpoints().size() + "/" + snapshot.observedEndpointCount()
+                    + " | Directed flows: " + snapshot.flows().size() + "/" + snapshot.observedFlowCount();
+            if (snapshot.displayLimitReached()) {
+                summary += " | Display capped at " + NetworkTopologyService.MAX_DISPLAY_ENDPOINTS
+                        + " endpoints / " + NetworkTopologyService.MAX_DISPLAY_FLOWS + " flows";
+            }
+            topologyDataStatusLabel.setText(summary);
+            moduleStatusLabel.setText(snapshot.matchedPacketCount() == 0
+                    ? "No observed packet flows match the current source and filters."
+                    : "Topology refreshed from observed packet metadata.");
+        });
+        task.setOnFailed(event -> {
+            if (!closed) {
+                Throwable failure = task.getException();
+                String message = failure == null ? "Unknown error" : failure.getMessage();
+                topologyDataStatusLabel.setText("Unable to load topology: "
+                        + Objects.requireNonNullElse(message, "Unknown error"));
+                moduleStatusLabel.setText("Network topology could not be loaded.");
+                LOGGER.error("Unable to build network topology for source {}", source, failure);
+            }
+        });
+        queryExecutor.execute(task);
+    }
+
+    @FXML
+    private void handleTopologyZoomIn() {
+        topologyGraph().ifPresent(NetworkTopologyGraph::zoomIn);
+    }
+
+    @FXML
+    private void handleTopologyZoomOut() {
+        topologyGraph().ifPresent(NetworkTopologyGraph::zoomOut);
+    }
+
+    @FXML
+    private void handleTopologyResetView() {
+        topologyGraph().ifPresent(NetworkTopologyGraph::resetView);
+    }
+
+    private Optional<NetworkTopologyGraph> topologyGraph() {
+        return topologyGraphHost.getChildren().stream()
+                .filter(NetworkTopologyGraph.class::isInstance)
+                .map(NetworkTopologyGraph.class::cast)
+                .findFirst();
+    }
+
+    private void showTopologyEndpointDetails(TopologyEndpoint endpoint) {
+        topologyEndpointDetails.setText("IP address: " + endpoint.ipAddress()
+                + "\nHostname: Unknown (not resolved from capture data)"
+                + "\nMAC address(es): " + (endpoint.macAddresses().isEmpty()
+                        ? "N/A" : String.join(", ", endpoint.macAddresses()))
+                + "\nFirst seen: " + TIMESTAMP_FORMAT.format(endpoint.firstSeen())
+                + "\nLast seen: " + TIMESTAMP_FORMAT.format(endpoint.lastSeen())
+                + "\nPackets in selected sample: " + endpoint.packetCount()
+                + "\nBytes in selected sample: " + endpoint.byteCount()
+                + "\nDirected flows: " + endpoint.connectionCount()
+                + "\nRelated IPs: " + (endpoint.relatedIps().isEmpty()
+                        ? "None" : String.join(", ", endpoint.relatedIps()))
+                + "\nRelated alerts in selected source: " + formatIds(endpoint.relatedAlertIds())
+                + "\nRelated incidents: Not linked in packet observations.");
+        topologyFlowDetails.clear();
+    }
+
+    private void showTopologyFlowDetails(TopologyFlow flow) {
+        topologyFlowDetails.setText("Direction: " + flow.sourceIp() + portText(flow.sourcePort())
+                + " → " + flow.destinationIp() + portText(flow.destinationPort())
+                + "\nProtocol: " + flow.protocol()
+                + "\nSource port: " + optionalPort(flow.sourcePort())
+                + "\nDestination port: " + optionalPort(flow.destinationPort())
+                + "\nPackets in selected sample: " + flow.packetCount()
+                + "\nBytes in selected sample: " + flow.byteCount()
+                + "\nFirst seen: " + TIMESTAMP_FORMAT.format(flow.firstSeen())
+                + "\nLast seen: " + TIMESTAMP_FORMAT.format(flow.lastSeen())
+                + "\nRelated alerts in selected source: " + formatIds(flow.relatedAlertIds())
+                + "\nRelated incidents: Not linked in packet observations.");
+        topologyEndpointDetails.clear();
+    }
+
+    private static String formatIds(List<UUID> ids) {
+        return ids.isEmpty() ? "None"
+                : ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    private static String optionalPort(java.util.OptionalInt port) {
+        return port.isPresent() ? Integer.toString(port.getAsInt()) : "N/A";
+    }
+
+    private static String portText(java.util.OptionalInt port) {
+        return port.isPresent() ? ":" + port.getAsInt() : "";
+    }
+
+    @FXML
     private void handleChangeAccountRole() {
         if (authenticationService == null) {
             showFailure("Account management unavailable: MySQL authentication is not configured.");
@@ -803,6 +1003,10 @@ public final class OperationalModulesController {
     public void shutdown() {
         closed = true;
         queryExecutor.shutdownNow();
+    }
+
+    public void setDarkTheme(boolean darkTheme) {
+        topologyGraph().ifPresent(graph -> graph.setDarkTheme(darkTheme));
     }
 
     private void applyReport(AnalyticsSnapshot report) {

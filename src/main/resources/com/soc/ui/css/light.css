@@ -130,6 +130,21 @@
     -fx-background-radius: 6;
 }
 
+.topology-graph-scroll, .topology-details {
+    -fx-background-color: #FFFFFF;
+    -fx-border-color: #E2E8F0;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+}
+
+.topology-graph-scroll > .viewport {
+    -fx-background-color: #F8FAFC;
+}
+
+.topology-details {
+    -fx-padding: 12;
+}
+
 .metric-card {
     -fx-padding: 16;
 }

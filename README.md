@@ -76,6 +76,23 @@ identity. Captured bytes are parsed transiently and full packet payloads are not
 validated against a real Npcap adapter in this environment, so native driver and privilege behavior remain
 unverified. If an interface disappears or capture permissions are insufficient, the session reports a failure.
 
+## Network topology
+
+Open **Network Topology** from the existing sidebar and choose either **Live capture sample** or **Latest PCAP
+import**. The graph is built from the selected source's actual parsed `NetworkPacket` records and related alerts.
+Each directional flow is grouped by source/destination IP, ports, and protocol; reverse traffic and different
+protocol/port tuples remain separate. Use the date, IP, protocol, and alert filters, select a node/edge for details,
+and use drag or the zoom controls to navigate.
+
+Topology is intentionally limited to the current application's in-memory samples: at most 500 recent packets per
+source (and at most 60 displayed IP nodes / 120 displayed flows). PCAP import and live capture are never combined
+in one graph. The current schema persists import summaries and alerts, not packet/flow records, so topology samples
+are unavailable after restart and no historical packet topology is claimed. Hostnames are not resolved. MACs are
+shown only when actually parsed from Ethernet frames; multiple observed MACs remain listed for an IP. Alert-to-flow
+association is shown only when direction and time identify a unique sampled flow, because persisted alerts do not
+include ports. Incident linkage is not present in packet observations. Nodes/edges indicate observed IP traffic,
+not physical devices or links.
+
 Live monitoring reuses the configured port-scan, bare-SYN-rate, and ICMP-rate heuristics and their event-time
 suppression behavior. It does not infer failed connections, identify users, run a device baseline, or confirm an
 incident. Alerts have no confidence field; authenticated analysts/admins can record an investigation status and

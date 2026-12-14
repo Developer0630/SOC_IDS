@@ -39,6 +39,8 @@ import com.soc.persistence.MySqlSystemLogRepository;
 import com.soc.persistence.MySqlWatchlistRepository;
 import com.soc.persistence.MySqlIncidentRepository;
 import com.soc.persistence.PersistenceException;
+import com.soc.topology.TopologyObservationSet;
+import com.soc.topology.TopologySource;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
@@ -217,6 +219,7 @@ public class MainDashboardController {
     @FXML private Button dashboardNavButton;
     @FXML private Button networkNavButton;
     @FXML private Button trafficNavButton;
+    @FXML private Button topologyNavButton;
     @FXML private Button alertsNavButton;
     @FXML private Button rulesNavButton;
     @FXML private Button packetNavButton;
@@ -314,6 +317,7 @@ public class MainDashboardController {
     private boolean closed;
     private boolean persistenceReady;
     private boolean trafficUpdatesPaused;
+    private volatile ImportedTopologySample latestImportedTopologySample;
     private LiveCaptureState lastCaptureState = LiveCaptureState.IDLE;
     private Parent operationalModulesRoot;
     private OperationalModulesController operationalModulesController;
@@ -741,6 +745,8 @@ public class MainDashboardController {
             importStatusLabel.textProperty().unbind();
             importProgressBar.progressProperty().unbind();
             ImportSummary result = task.getValue().summary();
+            latestImportedTopologySample = new ImportedTopologySample(
+                    importId, importPath.getFileName().toString(), result);
             recordSystemLogAsync("PCAP_IMPORT_COMPLETED", SystemLogSeverity.INFO,
                     "PCAP import completed and persisted", true);
             importHistoryTable.getSelectionModel().clearSelection();
@@ -944,6 +950,8 @@ public class MainDashboardController {
                     showDashboardPage("Network Monitoring", "Live capture and interface status", -1);
             case "Live Traffic" ->
                     showDashboardPage("Live Traffic", "Recent parsed packet metadata", 2);
+            case "Network Topology" ->
+                    showOperationalPage("Network Topology");
             case "Intrusion Alerts" ->
                     showDashboardPage("Intrusion Alerts", "Detection findings from stored imports and live sessions", 0);
             case "Detection Rules" ->
@@ -982,7 +990,8 @@ public class MainDashboardController {
                         IncidentService incidents = database == null ? null
                                 : new IncidentService(new MySqlIncidentRepository(database));
                         return new OperationalModulesController(
-                                session, watchlist, analytics, logs, incidents, authenticationService, persistenceFailure);
+                                session, watchlist, analytics, logs, incidents, authenticationService,
+                                persistenceFailure, this::topologyObservations);
                     }
                     throw new IllegalStateException("Unsupported operational controller: " + controllerType.getName());
                 });
@@ -997,8 +1006,51 @@ public class MainDashboardController {
         centerHost.getChildren().setAll(operationalModulesRoot);
         contentScrollPane.setVvalue(0);
         pageTitleLabel.setText(module);
-        pageSubtitleLabel.setText("Operational data is read from the configured MySQL database.");
+        pageSubtitleLabel.setText("Network Topology".equals(module)
+                ? "Observed in-memory packet samples from the current application session; no packet-flow history is persisted."
+                : "Operational data is read from the configured MySQL database.");
         operationalModulesController.selectModule(module);
+        operationalModulesController.setDarkTheme(darkThemeToggle.isSelected());
+    }
+
+    private TopologyObservationSet topologyObservations(TopologySource source) {
+        if (source == TopologySource.LIVE_CAPTURE) {
+            LiveCaptureSnapshot snapshot = liveCaptureService == null
+                    ? LiveCaptureSnapshot.idle()
+                    : liveCaptureService.snapshot();
+            String description = snapshot.interfaceName()
+                    .map(name -> "Live capture on '" + name + "'")
+                    .orElse("Live capture has not started in this application session")
+                    + " · current in-memory sample, max 500 of " + snapshot.packetsParsed()
+                    + " parsed packets · state " + snapshot.state() + ".";
+            return new TopologyObservationSet(
+                    source,
+                    description,
+                    snapshot.packetsParsed(),
+                    snapshot.recentTraffic(),
+                    snapshot.recentAlerts());
+        }
+
+        ImportedTopologySample imported = latestImportedTopologySample;
+        if (imported == null) {
+            return new TopologyObservationSet(
+                    source,
+                    "No successful PCAP import sample is available in this application session.",
+                    0,
+                    List.of(),
+                    List.of());
+        }
+        return new TopologyObservationSet(
+                source,
+                "PCAP import '" + imported.fileName() + "' (" + imported.importId()
+                        + ") · current in-memory sample, max 500 of "
+                        + imported.summary().packetsParsed() + " parsed packets.",
+                imported.summary().packetsParsed(),
+                imported.summary().trafficSample(),
+                imported.summary().alerts());
+    }
+
+    private record ImportedTopologySample(UUID importId, String fileName, ImportSummary summary) {
     }
 
     private void showAccessDenied(AuthorizationException exception) {
@@ -1196,6 +1248,9 @@ public class MainDashboardController {
             return;
         }
         root.getScene().getStylesheets().setAll(resource.toExternalForm());
+        if (operationalModulesController != null) {
+            operationalModulesController.setDarkTheme(darkThemeToggle.isSelected());
+        }
         LOGGER.info("Application theme changed to {}", darkThemeToggle.isSelected() ? "dark" : "light");
     }
 
