@@ -136,7 +136,7 @@
     -fx-background-radius: 6;
 }
 
-.topology-graph-scroll, .topology-details {
+.topology-graph-scroll, .topology-details-scroll {
     -fx-background-color: #1F2937;
     -fx-border-color: #334155;
     -fx-border-radius: 4;
@@ -147,8 +147,31 @@
     -fx-background-color: #111827;
 }
 
+.topology-details-scroll > .viewport {
+    -fx-background-color: #1F2937;
+}
+
 .topology-details {
     -fx-padding: 12;
+    -fx-background-color: #1F2937;
+}
+
+.topology-summary {
+    -fx-spacing: 8;
+}
+
+.topology-metric {
+    -fx-padding: 9 12;
+    -fx-background-color: #1F2937;
+    -fx-border-color: #334155;
+    -fx-border-radius: 4;
+    -fx-background-radius: 4;
+}
+
+.topology-detail-heading {
+    -fx-text-fill: #CBD5E1;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
 }
 
 .metric-card {

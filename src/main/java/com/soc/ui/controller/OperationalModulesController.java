@@ -21,6 +21,7 @@ import com.soc.persistence.PersistenceException;
 import com.soc.persistence.IncidentRepository;
 import com.soc.topology.NetworkTopologyService;
 import com.soc.topology.NetworkTopologySnapshot;
+import com.soc.topology.ForceDirectedTopologyLayout;
 import com.soc.topology.TopologyEndpoint;
 import com.soc.topology.TopologyFilters;
 import com.soc.topology.TopologyFlow;
@@ -53,8 +54,10 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.StackPane;
+import javafx.animation.PauseTransition;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
+import javafx.util.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -90,6 +93,7 @@ public final class OperationalModulesController {
     private final String persistenceFailure;
     private final Function<TopologySource, TopologyObservationSet> topologySourceProvider;
     private final NetworkTopologyService topologyService = new NetworkTopologyService();
+    private final ForceDirectedTopologyLayout topologyLayout = new ForceDirectedTopologyLayout();
     private final ExecutorService queryExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sentinel-operational-modules");
         thread.setDaemon(true);
@@ -103,6 +107,11 @@ public final class OperationalModulesController {
     private final AlertExportService exportService = new AlertExportService();
     private AnalyticsSnapshot lastReport;
     private boolean closed;
+    private boolean focusTopologySearchAfterRefresh;
+    private long topologyRequestSequence;
+    private final PauseTransition topologyFilterDebounce = new PauseTransition(Duration.millis(350));
+    private volatile TopologyViewState lastTopologyViewState;
+    private TopologyViewState renderedTopologyViewState;
 
     @FXML private Label moduleStatusLabel;
     @FXML private TabPane moduleTabs;
@@ -154,6 +163,12 @@ public final class OperationalModulesController {
     @FXML private javafx.scene.control.CheckBox topologyEndpointAlertsOnly;
     @FXML private javafx.scene.control.CheckBox topologyConnectionAlertsOnly;
     @FXML private Label topologyDataStatusLabel;
+    @FXML private Label topologySourceStateLabel;
+    @FXML private Label topologyUpdatedLabel;
+    @FXML private Label topologyEndpointCountLabel;
+    @FXML private Label topologyFlowCountLabel;
+    @FXML private Label topologyPacketCountLabel;
+    @FXML private Label topologyAlertCountLabel;
     @FXML private ScrollPane topologyGraphScrollPane;
     @FXML private StackPane topologyGraphHost;
     @FXML private TextArea topologyEndpointDetails;
@@ -205,7 +220,8 @@ public final class OperationalModulesController {
     private void initialize() {
         NetworkTopologyGraph topologyGraph = new NetworkTopologyGraph(
                 this::showTopologyEndpointDetails,
-                this::showTopologyFlowDetails);
+                this::showTopologyFlowDetails,
+                this::showTopologyGroupSelection);
         topologyGraphHost.getChildren().setAll(topologyGraph);
         topologyGraph.setDarkTheme(false);
         topologyGraphHost.sceneProperty().addListener((observable, oldScene, newScene) -> {
@@ -234,6 +250,16 @@ public final class OperationalModulesController {
         topologyProtocols.addAll(java.util.Arrays.stream(com.soc.model.Protocol.values()).map(Enum::name).toList());
         topologyProtocolCombo.setItems(FXCollections.observableArrayList(topologyProtocols));
         topologyProtocolCombo.setValue("All protocols");
+        topologyFilterDebounce.setOnFinished(event -> handleRefreshTopology());
+        topologySourceCombo.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyFromDate.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyToDate.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyIpField.textProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyProtocolCombo.valueProperty().addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyEndpointAlertsOnly.selectedProperty()
+                .addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
+        topologyConnectionAlertsOnly.selectedProperty()
+                .addListener((observable, oldValue, newValue) -> scheduleTopologyRefresh());
 
         watchlistNetworkColumn.setCellValueFactory(cell ->
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().networkCidr()));
@@ -804,6 +830,7 @@ public final class OperationalModulesController {
 
     @FXML
     private void handleRefreshTopology() {
+        topologyFilterDebounce.stop();
         TopologySource source = topologySourceCombo.getValue();
         if (source == null) {
             topologyDataStatusLabel.setText("Choose an observation source.");
@@ -828,23 +855,47 @@ public final class OperationalModulesController {
             return;
         }
 
-        topologyDataStatusLabel.setText("Loading observed packet sample...");
+        topologyDataStatusLabel.setText("Loading observed packet sample and calculating clustered layout...");
+        topologySourceStateLabel.setText(source == TopologySource.LIVE_CAPTURE
+                ? "Live capture · current in-memory sample"
+                : "PCAP import · latest successful in-memory sample");
         moduleStatusLabel.setText("Building topology from the selected in-memory packet sample...");
-        Task<NetworkTopologySnapshot> task = new Task<>() {
+        long requestSequence = ++topologyRequestSequence;
+        Task<TopologyViewState> task = new Task<>() {
             @Override
-            protected NetworkTopologySnapshot call() {
+            protected TopologyViewState call() {
                 TopologyObservationSet observations = topologySourceProvider.apply(source);
-                return topologyService.aggregate(observations, filters);
+                NetworkTopologySnapshot snapshot = topologyService.aggregate(observations, filters);
+                TopologyViewState previous = lastTopologyViewState;
+                if (previous != null && previous.snapshot().equals(snapshot)) {
+                    return previous;
+                }
+                TopologyViewState calculated = new TopologyViewState(snapshot, topologyLayout.calculate(snapshot));
+                lastTopologyViewState = calculated;
+                return calculated;
             }
         };
         task.setOnSucceeded(event -> {
-            if (closed) {
+            if (closed || requestSequence != topologyRequestSequence) {
                 return;
             }
-            NetworkTopologySnapshot snapshot = task.getValue();
-            topologyGraph().ifPresent(graph -> graph.setSnapshot(snapshot));
+            TopologyViewState viewState = task.getValue();
+            NetworkTopologySnapshot snapshot = viewState.snapshot();
+            if (renderedTopologyViewState != viewState) {
+                topologyGraph().ifPresent(graph -> graph.setSnapshot(snapshot, viewState.layout()));
+                renderedTopologyViewState = viewState;
+            }
             topologyEndpointDetails.clear();
             topologyFlowDetails.clear();
+            topologyEndpointCountLabel.setText(Integer.toString(snapshot.endpoints().size()));
+            topologyFlowCountLabel.setText(Integer.toString(snapshot.flows().size()));
+            topologyPacketCountLabel.setText(Integer.toString(snapshot.matchedPacketCount()));
+            long alertEndpoints = snapshot.endpoints().stream()
+                    .filter(endpoint -> !endpoint.relatedAlertIds().isEmpty()).count();
+            long alertFlows = snapshot.flows().stream()
+                    .filter(flow -> !flow.relatedAlertIds().isEmpty()).count();
+            topologyAlertCountLabel.setText(alertEndpoints + " endpoints · " + alertFlows + " flows");
+            topologyUpdatedLabel.setText("Updated " + TIMESTAMP_FORMAT.format(Instant.now()));
             String summary = "Source: " + snapshot.sourceDescription()
                     + " | Parsed total: " + snapshot.totalParsedPackets()
                     + " | Sample: " + snapshot.samplePacketCount()
@@ -859,9 +910,16 @@ public final class OperationalModulesController {
             moduleStatusLabel.setText(snapshot.matchedPacketCount() == 0
                     ? "No observed packet flows match the current source and filters."
                     : "Topology refreshed from observed packet metadata.");
+            if (focusTopologySearchAfterRefresh) {
+                topologyGraph().ifPresent(graph -> graph.focusEndpoint(
+                        topologyIpField.getText(),
+                        topologyGraphScrollPane.getViewportBounds().getWidth(),
+                        topologyGraphScrollPane.getViewportBounds().getHeight()));
+                focusTopologySearchAfterRefresh = false;
+            }
         });
         task.setOnFailed(event -> {
-            if (!closed) {
+            if (!closed && requestSequence == topologyRequestSequence) {
                 Throwable failure = task.getException();
                 String message = failure == null ? "Unknown error" : failure.getMessage();
                 topologyDataStatusLabel.setText("Unable to load topology: "
@@ -871,6 +929,18 @@ public final class OperationalModulesController {
             }
         });
         queryExecutor.execute(task);
+    }
+
+    private void scheduleTopologyRefresh() {
+        if (topologySourceCombo.getValue() != null) {
+            topologyFilterDebounce.playFromStart();
+        }
+    }
+
+    @FXML
+    private void handleTopologySearch() {
+        focusTopologySearchAfterRefresh = true;
+        handleRefreshTopology();
     }
 
     @FXML
@@ -886,6 +956,13 @@ public final class OperationalModulesController {
     @FXML
     private void handleTopologyResetView() {
         topologyGraph().ifPresent(NetworkTopologyGraph::resetView);
+    }
+
+    @FXML
+    private void handleTopologyFit() {
+        topologyGraph().ifPresent(graph -> graph.fitToScreen(
+                topologyGraphScrollPane.getViewportBounds().getWidth(),
+                topologyGraphScrollPane.getViewportBounds().getHeight()));
     }
 
     private Optional<NetworkTopologyGraph> topologyGraph() {
@@ -910,6 +987,16 @@ public final class OperationalModulesController {
                 + "\nRelated alerts in selected source: " + formatIds(endpoint.relatedAlertIds())
                 + "\nRelated incidents: Not linked in packet observations.");
         topologyFlowDetails.clear();
+    }
+
+    private void showTopologyGroupSelection(String group) {
+        topologyEndpointDetails.clear();
+        topologyFlowDetails.clear();
+        if (group.isEmpty()) {
+            moduleStatusLabel.setText("Select an endpoint or directed flow to inspect observed details.");
+        } else {
+            moduleStatusLabel.setText("Selected address group: " + group);
+        }
     }
 
     private void showTopologyFlowDetails(TopologyFlow flow) {
@@ -938,6 +1025,11 @@ public final class OperationalModulesController {
 
     private static String portText(java.util.OptionalInt port) {
         return port.isPresent() ? ":" + port.getAsInt() : "";
+    }
+
+    private record TopologyViewState(
+            NetworkTopologySnapshot snapshot,
+            ForceDirectedTopologyLayout.Layout layout) {
     }
 
     @FXML

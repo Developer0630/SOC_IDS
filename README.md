@@ -93,6 +93,12 @@ association is shown only when direction and time identify a unique sampled flow
 include ports. Incident linkage is not present in packet observations. Nodes/edges indicate observed IP traffic,
 not physical devices or links.
 
+The graph groups IPv4 private/public and IPv6/special addresses without inferring subnets or device types. A
+deterministic, bounded force-directed layout positions endpoints within each group using observed flow relationships.
+Groups can be collapsed, endpoints dragged, and the graph panned or zoomed; **Fit to screen** and **Reset layout**
+restore navigation or the calculated positions. Search and filters refresh after a short debounce, while layout
+calculation runs on the operational worker thread.
+
 Live monitoring reuses the configured port-scan, bare-SYN-rate, and ICMP-rate heuristics and their event-time
 suppression behavior. It does not infer failed connections, identify users, run a device baseline, or confirm an
 incident. Alerts have no confidence field; authenticated analysts/admins can record an investigation status and
