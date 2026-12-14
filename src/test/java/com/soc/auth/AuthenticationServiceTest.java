@@ -100,6 +100,18 @@ class AuthenticationServiceTest {
     }
 
     @Test
+    void bootstrappedAdministratorCanSignInWithUsernameOrEmail() {
+        MemoryAccountRepository repository = new MemoryAccountRepository();
+        AuthenticationService service = new AuthenticationService(repository);
+        service.bootstrapAdministratorIfAbsent("firstadmin", "firstadmin@example.com", VALID_PASSWORD)
+                .orElseThrow();
+
+        assertEquals(UserRole.ADMIN, service.login("firstadmin", VALID_PASSWORD).currentUser().role());
+        assertEquals(UserRole.ADMIN,
+                service.login("firstadmin@example.com", VALID_PASSWORD).currentUser().role());
+    }
+
+    @Test
     void adminCanCreateAccountsOfEveryRoleButAnalystAndViewerCannot() {
         MemoryAccountRepository repository = new MemoryAccountRepository();
         AuthenticationService service = new AuthenticationService(repository);

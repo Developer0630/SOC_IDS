@@ -18,8 +18,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class MySqlAccountRepository implements AccountRepository {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MySqlAccountRepository.class);
     private static final String BOOTSTRAP_LOCK = "sentinel_noc_admin_bootstrap";
     private static final String ADMIN_ROSTER_LOCK = "sentinel_noc_admin_roster";
     private final MySqlDatabase database;
@@ -91,21 +94,25 @@ public final class MySqlAccountRepository implements AccountRepository {
                 connection.setAutoCommit(false);
                 try {
                     if (hasAdministrator(connection)) {
+                        LOGGER.info("Bootstrap detected an existing ADMIN record; no account was inserted.");
                         connection.commit();
                         return Optional.empty();
                     }
                     AuthenticatedUser user = insertAccount(
                             connection, username, email, passwordHash, UserRole.ADMIN, true);
                     connection.commit();
+                    LOGGER.info("Initial ADMIN account committed to MySQL (account id {}).", user.id());
                     return Optional.of(user);
                 } catch (SQLException | RuntimeException exception) {
                     rollback(connection, exception);
+                    LOGGER.error("Initial administrator transaction failed; rollback was attempted.", exception);
                     throw exception;
                 }
             } finally {
                 releaseBootstrapLock(connection);
             }
         } catch (SQLException exception) {
+            LOGGER.error("Initial administrator persistence operation failed.", exception);
             throw persistenceFailure("Unable to bootstrap the initial administrator", exception);
         }
     }
@@ -364,12 +371,15 @@ public final class MySqlAccountRepository implements AccountRepository {
     }
 
     private static void acquireNamedLock(Connection connection, String lockName) throws SQLException {
+        LOGGER.info("Waiting for MySQL coordination lock '{}'.", lockName);
         try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 10)")) {
             statement.setString(1, lockName);
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next() || result.getInt(1) != 1) {
+                    LOGGER.error("MySQL coordination lock '{}' was not acquired within 10 seconds.", lockName);
                     throw new SQLException("Could not acquire the administrator coordination lock.");
                 }
+                LOGGER.info("MySQL coordination lock '{}' acquired.", lockName);
             }
         }
     }
@@ -378,9 +388,11 @@ public final class MySqlAccountRepository implements AccountRepository {
         try (PreparedStatement statement = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
             statement.setString(1, lockName);
             try (ResultSet result = statement.executeQuery()) {
-            if (!result.next() || result.getInt(1) != 1) {
-                throw new SQLException("Could not release the administrator coordination lock.");
-            }
+                if (!result.next() || result.getInt(1) != 1) {
+                    LOGGER.error("MySQL coordination lock '{}' was not explicitly released.", lockName);
+                    throw new SQLException("Could not release the administrator coordination lock.");
+                }
+                LOGGER.info("MySQL coordination lock '{}' released.", lockName);
             }
         }
     }

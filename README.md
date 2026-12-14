@@ -139,16 +139,18 @@ The startup migration creates these tables only if absent and preserves existing
 database, apply V1 through V4 in order; [V4 migration SQL](database/mysql/migrations/V4__incident_management.sql)
 adds the incident foreign keys and indexes after the core alert and account tables exist.
 
-New users register with the `ANALYST` role; registrations cannot grant administrator access. Bootstrap the initial
-administrator once by setting `SENTINEL_ADMIN_USERNAME`, `SENTINEL_ADMIN_EMAIL`, and
-`SENTINEL_ADMIN_PASSWORD` in a private local environment, then run:
+New users register with the `ANALYST` role; registrations cannot grant administrator access. Before the first
+application launch, set `SENTINEL_ADMIN_USERNAME`, `SENTINEL_ADMIN_EMAIL`, and `SENTINEL_ADMIN_PASSWORD` in the
+same private environment that launches Sentinel NOC. After MySQL initializes, the application attempts bootstrap
+automatically. You can also run the standalone command:
 
 ```powershell
 mvn "-Dexec.mainClass=com.soc.auth.AdminBootstrap" exec:java
 ```
 
-The bootstrap command skips creation if any ADMIN account already exists, and uses a MySQL named lock to prevent
-concurrent first-admin creation. Remove the bootstrap environment variables after use. Passwords are BCrypt-hashed;
+Bootstrap skips creation if any ADMIN account already exists, and uses a MySQL named lock to prevent concurrent
+first-admin creation. It logs configuration presence and outcomes without printing environment values. Remove the
+bootstrap environment variables after successful initialization. Passwords are BCrypt-hashed;
 account management, investigation, watchlist, analytics, and
 system-log queries are role-checked in the service layer. Sidebar reports use persisted parsed-packet totals and
 alerts, keeping live sessions separate from offline imports. Protocol distribution is not reported because

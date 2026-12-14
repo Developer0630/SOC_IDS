@@ -7,6 +7,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 import com.soc.auth.AuthSession;
+import com.soc.auth.AdminBootstrap;
 import com.soc.auth.AuthenticationService;
 import com.soc.ui.controller.MainDashboardController;
 import com.soc.ui.controller.LoginController;
@@ -50,11 +51,12 @@ public class MainApp extends Application {
             MySqlDatabase database = MySqlDatabase.fromEnvironment();
             database.initialize();
             this.database = database;
+            authenticationService = new AuthenticationService(new MySqlAccountRepository(database));
+            AdminBootstrap.bootstrapFromEnvironment(authenticationService);
             MySqlImportPersistence mysqlPersistence = new MySqlImportPersistence(database);
             mysqlPersistence.markRunningImportsInterrupted();
             ruleSettings = mysqlPersistence.loadOrCreateRuleSettings();
             persistence = mysqlPersistence;
-            authenticationService = new AuthenticationService(new MySqlAccountRepository(database));
             systemLogService = new SystemLogService(new MySqlSystemLogRepository(database));
             try {
                 systemLogService.record(Optional.empty(), "APPLICATION_STARTED",
